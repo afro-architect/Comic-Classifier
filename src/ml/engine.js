@@ -19,6 +19,12 @@ export const EMBEDDING_SIZE = 1280; // mobilenet v2 alpha=0.5 penultimate layer
 let backbone = null;
 let backbonePromise = null;
 
+// the most recent frame handed to embed(), so the artist can look at it
+let lastFrame = null;
+export function getLastFrame() {
+  return lastFrame;
+}
+
 export async function loadBackbone(onProgress) {
   if (backbone) return backbone;
   if (!backbonePromise) {
@@ -46,6 +52,7 @@ export function isReady() {
 /** Embed anything drawable (canvas / video / image) into a Float32Array. */
 export function embed(source) {
   if (!backbone) throw new Error('backbone not loaded');
+  lastFrame = source;
   return tf.tidy(() => {
     const t = backbone.infer(source, true);
     const data = t.dataSync();

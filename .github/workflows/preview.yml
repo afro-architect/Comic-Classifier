@@ -1,0 +1,46 @@
+name: preview
+
+on:
+  push:
+    branches: [feat/perception-layer]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: preview
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build
+        working-directory: app
+        run: |
+          npm install
+          npm run build
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: site
+      - name: Publish to /preview/
+        run: |
+          rm -rf site/preview
+          mkdir site/preview
+          cp -r app/dist/. site/preview/
+          cd site
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Update /preview/ build"
+            git push origin main
+          fi

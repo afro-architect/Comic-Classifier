@@ -13,7 +13,10 @@ import {
   ellipsePoly, smooth, pathData, INK, PAPER,
 } from './ink.js';
 import { makeRng, hashString } from './prng.js';
-import { drawMotif, matchMotif, motifNoun } from './motifs.js';
+import { drawMotif, motifNoun } from './motifs.js';
+import { matchLabel as matchMotif } from './labels.js';
+import { visualFor } from './visual.js';
+import { drawTraced } from './traced.js';
 import { drawNarrator, pickPose } from './narrator.js';
 import { makeCaption } from './captions.js';
 
@@ -115,6 +118,10 @@ export function buildPanel(input) {
   const prims = [];
   const texts = [];
 
+  // what the camera actually saw (null when unavailable or no clean subject)
+  const seen = visualFor(seedKey, input.t);
+  const traced = !!(seen && !seen.fallback && seen.contour && seen.contour.length >= 3);
+
   const sorted = [...allScores].sort((a, b) => b.score - a.score);
   const top = sorted[0];
   const second = sorted[1];
@@ -178,7 +185,8 @@ export function buildPanel(input) {
     prims.push(...stroke([P(qx - 26, qy - 16), P(qx - 8, qy - 42), P(qx + 22, qy - 28), P(qx + 14, qy + 2), P(qx - 2, qy + 16), P(qx - 4, qy + 34)], { width: 5.2, rng, wob: 2.2, taperIn: 0.2, taperOut: 0.3, step: 6, opacity: 0.85 }));
     prims.push(...loop(ellipsePoly(qx - 5, qy + 52, 5, 5.6, 10), { width: 3.4, rng, wob: 1.2 }));
   } else {
-    prims.push(...drawMotif(motifKey, rng, subject));
+    if (traced) prims.push(...drawTraced(rng, subject, seen));
+    else prims.push(...drawMotif(motifKey, rng, subject));
     // grounding shadow under the subject
     const sh = smooth([
       P(subject.x + subject.w * 0.12, subject.y + subject.h * 0.98),
@@ -266,6 +274,6 @@ export function buildPanel(input) {
     rotation,
     prims,
     texts,
-    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex },
+    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex, traced },
   };
 }
