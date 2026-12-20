@@ -4,9 +4,9 @@
  * Reduces the current camera frame to a seen mask plus a short list of boolean
  * primitives (additive and subtractive boxes, cylinders, spheres, cones). The
  * primitives become construction lines and shape the height field that
- * volume.js builds from the mask.
+ * volume.js builds from the mask (built lazily, only when a panel is drawn).
  *
- * Everything is classical image analysis on a 96x96 copy of the frame: no
+ * Everything is classical image analysis on a 144x144 copy of the frame: no
  * model, no network. Coordinates are normalised to 0..1 of the frame.
  *
  * form = { op: 'add' | 'sub', kind: 'box' | 'sphere' | 'cylinder' | 'cone',
@@ -15,7 +15,7 @@
 
 import { buildVolume } from './volume.js';
 
-const W = 96;
+const W = 144;
 const hasDom = typeof document !== 'undefined';
 const MAX_FORMS = 5;
 
@@ -320,7 +320,7 @@ export function extractFromRGBA(data, n = W) {
   const blobs = comps.filter((c) => c.area >= 0.015 * N).length;
   const crowded = blobs >= 4 || coverage / N > 0.55;
 
-  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded };
+  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded, data };
 }
 
 /* ------------------------------------------------------------------ */
@@ -332,23 +332,26 @@ const KINDS = ['box', 'cylinder', 'sphere', 'cone'];
 
 /**
  * 27 numbers: fill, log aspect, bbox share of frame, holes, form kind (4),
- * compactness, interior edge count, 16-bin radial outline profile, and a
- * trailing 1 meaning "this descriptor is real".
+ * compactness, a reserved slot, 16-bin radial outline profile, and a trailing
+ * 1 meaning "this descriptor is real". Needs only the mask and the forms, so
+ * it is cheap enough to compute on every frame.
  */
 export function shapeFrom(res) {
   const v = new Float32Array(SHAPE_DIMS);
-  if (!res || !res.seen || !res.vol) return v;
+  if (!res || !res.seen) return v;
   const n = res.n;
   const seen = res.seen;
-  let cx = 0, cy = 0, area = 0, x0 = n, y0 = n, x1 = 0, y1 = 0;
+  let cx = 0, cy = 0, area = 0, x0 = n, y0 = n, x1 = 0, y1 = 0, edge = 0;
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
-      if (!seen[y * n + x]) continue;
+      const p = y * n + x;
+      if (!seen[p]) continue;
       cx += x; cy += y; area++;
       if (x < x0) x0 = x;
       if (x > x1) x1 = x;
       if (y < y0) y0 = y;
       if (y > y1) y1 = y;
+      if (x === 0 || y === 0 || x === n - 1 || y === n - 1 || !seen[p - 1] || !seen[p + 1] || !seen[p - n] || !seen[p + n]) edge++;
     }
   }
   if (!area) return v;
@@ -358,20 +361,10 @@ export function shapeFrom(res) {
   v[0] = area / (bw * bh);
   v[1] = Math.log(bw / bh);
   v[2] = (bw * bh) / (n * n);
-  v[3] = Math.min(3, Math.max(0, res.vol.outlines.length - 1)) / 3;
+  v[3] = Math.min(3, res.forms.filter((f) => f.op === 'sub').length) / 3;
   const k = KINDS.indexOf(res.forms[0] && res.forms[0].kind);
   if (k >= 0) v[4 + k] = 1;
-  const ring = res.vol.outlines[0];
-  if (ring) {
-    let per = 0;
-    for (let i = 0; i < ring.pts.length; i++) {
-      const a = ring.pts[i];
-      const b = ring.pts[(i + 1) % ring.pts.length];
-      per += Math.hypot(a.x - b.x, a.y - b.y);
-    }
-    v[8] = Math.min(4, (per * per) / (4 * Math.PI * area)) / 4;
-  }
-  v[9] = Math.min(6, res.vol.inner.length) / 6;
+  v[8] = Math.min(4, (edge * edge) / (4 * Math.PI * area)) / 4;
   const scale = Math.sqrt(area);
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
@@ -431,9 +424,7 @@ export function observe(src) {
     }
     const ctx = work.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(src, 0, 0, W, W);
-    const data = ctx.getImageData(0, 0, W, W).data;
-    latest = extractFromRGBA(data, W);
-    if (latest && latest.seen) latest.vol = buildVolume(data, W, latest);
+    latest = extractFromRGBA(ctx.getImageData(0, 0, W, W).data, W);
   } catch (e) {
     latest = null;
   }
@@ -441,13 +432,22 @@ export function observe(src) {
 
 /**
  * What the camera saw for one panel. The first (live) build snapshots the
- * newest frame analysis; later rebuilds (thumbnails, exports) reuse it.
+ * newest frame analysis and builds its height field and outlines (the costly
+ * part, done once per panel rather than every frame); later rebuilds
+ * (thumbnails, exports) reuse that snapshot.
  */
 export function resolveForms(input) {
   const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
   const live = input.t && Date.now() - input.t < 1500;
   if (live) {
-    const snap = { ...(latest || NONE), unknown: scene.unknown, reason: scene.reason };
+    if (latest && latest.seen && !latest.vol) {
+      try {
+        latest.vol = buildVolume(latest.data, latest.n, latest);
+      } catch (e) {
+        latest.vol = null;
+      }
+    }
+    const snap = { ...(latest || NONE), data: undefined, unknown: scene.unknown, reason: scene.reason };
     cache.set(key, snap);
     if (cache.size > 60) cache.delete(cache.keys().next().value);
     return snap;
