@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HandButton, InkFrame, InkDashed, useSize } from './hand.jsx';
 import { listCameras, currentTrackInfo, isBackFacing, preferDevice, preferFacing } from '../lib/cameraPrefs.js';
+import { setFrameSource } from '../lib/frameSource.js';
 
 /** Hand-drawn viewfinder corner ticks. */
 function Viewfinder() {
@@ -32,10 +33,16 @@ export default function CameraStage({
 }) {
   const ref = useRef(null);
   const fileRef = useRef(null);
+  const imgRef = useRef(null);
   const flippedRef = useRef(false);
   const { w, h } = useSize(ref);
   const [camCount, setCamCount] = useState(0);
   const [camLabel, setCamLabel] = useState('');
+
+  // let the cutout and depth models see a sharper copy of the same frame
+  useEffect(() => {
+    setFrameSource(() => (source === 'still' ? { el: imgRef.current, mirrored: false } : { el: videoRef.current, mirrored: !!mirrored }));
+  }, [source, mirrored, videoRef]);
 
   // once the camera is live: count the lenses, and after a flip match the mirror to the new camera
   useEffect(() => {
@@ -103,7 +110,7 @@ export default function CameraStage({
             }}
           />
           {source === 'still' && stillSrc && (
-            <img src={stillSrc} alt="Uploaded still used as the classifier input" className="h-full w-full object-contain" style={{ filter: 'grayscale(0.35) contrast(1.08)' }} />
+            <img ref={imgRef} src={stillSrc} alt="Uploaded still used as the classifier input" className="h-full w-full object-contain" style={{ filter: 'grayscale(0.35) contrast(1.08)' }} />
           )}
           {source === 'camera' && cameraState !== 'live' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#efe9db] p-5 text-center">

@@ -1,10 +1,12 @@
 /**
- * cameraPrefs.js - choose which camera the app uses.
+ * cameraPrefs.js - choose which camera the app uses, and how sharp.
  *
- * The app asks the browser for the front camera. This module remembers a
- * different choice (a specific lens, or front/back) and quietly applies it to
- * the next camera request, so the Flip button can cycle through every camera
- * the phone exposes (front, main back, ultra-wide, telephoto, ...).
+ * The app asks the browser for the front camera at 640 x 480. This module
+ * quietly asks for a sharper picture (1280 x 720, as an ideal so nothing
+ * fails on a modest camera) and applies a remembered choice (a specific lens,
+ * or front/back) to every camera request, so the Flip button can cycle
+ * through every camera the phone exposes (front, main back, ultra-wide,
+ * telephoto, ...).
  */
 
 const pref = { deviceId: null, facing: null };
@@ -15,12 +17,14 @@ function patch() {
   patched = true;
   const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = (constraints) => {
-    if (constraints && constraints.video && (pref.deviceId || pref.facing)) {
+    if (constraints && constraints.video) {
       const video = typeof constraints.video === 'object' ? { ...constraints.video } : {};
+      video.width = { ideal: 1280 };
+      video.height = { ideal: 720 };
       if (pref.deviceId) {
         delete video.facingMode;
         video.deviceId = { exact: pref.deviceId };
-      } else {
+      } else if (pref.facing) {
         video.facingMode = { ideal: pref.facing };
       }
       return original({ ...constraints, video }).catch((err) => {
