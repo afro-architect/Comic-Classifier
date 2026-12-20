@@ -4,7 +4,8 @@
  * Runs Depth Anything V2 (small) through Transformers.js, loaded from a public
  * CDN the first time it is needed and cached by the browser afterwards. It
  * estimates how near each pixel is, from one ordinary camera frame. That
- * replaces the guessed dome in the height field with a measured relief.
+ * replaces the guessed dome in the height field with a measured relief, and
+ * lets the scene be split into near, mid and far layers.
  *
  * Inference runs in the background every couple of seconds (never blocking
  * the live bars); a panel uses the newest result if it is recent and lines up
@@ -33,7 +34,6 @@ let busy = false;
 let lastRun = 0;
 let fails = 0;
 let last = null;
-let cv = null;
 
 export function depthEnabled() {
   return enabled;
@@ -86,7 +86,7 @@ export function preloadDepth() {
 
 /** Called with the camera capture canvas on every frame; does real work at most every couple of seconds. */
 export function feedDepth(src) {
-  if (!enabled || typeof document === 'undefined' || document.hidden) return;
+  if (!enabled || typeof document === 'undefined' || document.hidden || !src) return;
   if (segmentStatus() === 'loading') return; // take turns downloading
   preloadDepth();
   if (status !== 'ready' || busy || !pipe) return;
@@ -95,13 +95,8 @@ export function feedDepth(src) {
   busy = true;
   lastRun = now;
   try {
-    if (!cv) {
-      cv = document.createElement('canvas');
-      cv.width = 224;
-      cv.height = 224;
-    }
-    cv.getContext('2d').drawImage(src, 0, 0, 224, 224);
-    const img = mod.RawImage.fromCanvas(cv);
+    // the pixels are read immediately, so the canvas can be reused for the next frame
+    const img = mod.RawImage.fromCanvas(src);
     pipe(img)
       .then((out) => {
         const d = out.depth;
@@ -122,17 +117,15 @@ export function feedDepth(src) {
   }
 }
 
-/**
- * Relief for the object: an n x n Float32Array, 0 at the background level and
- * up to 1 at the nearest part of the object. Null when there is no recent
- * result, or it does not line up with the object (the object is not nearer
- * than its surroundings).
- */
-export function depthRelief(seen, n) {
+function clampTo(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/** The newest depth result resampled to n x n, 0..1 with larger = nearer, or null when stale. */
+export function depthScene(n) {
   if (!enabled || !last || Date.now() - last.t > FRESH_MS) return null;
   const { data, w, h } = last;
-  const N = n * n;
-  const d = new Float32Array(N);
+  const d = new Float32Array(n * n);
   for (let y = 0; y < n; y++) {
     const sy = clampTo(((y + 0.5) / n) * h - 0.5, 0, h - 1);
     const y0 = Math.floor(sy);
@@ -148,6 +141,19 @@ export function depthRelief(seen, n) {
       d[y * n + x] = (top * (1 - fy) + bot * fy) / 255;
     }
   }
+  return d;
+}
+
+/**
+ * Relief for the object: an n x n Float32Array, 0 at the background level and
+ * up to 1 at the nearest part of the object. Null when there is no recent
+ * result, or it does not line up with the object (the object is not nearer
+ * than its surroundings).
+ */
+export function depthRelief(seen, n) {
+  const d = depthScene(n);
+  if (!d) return null;
+  const N = n * n;
   // surroundings = pixels well outside the object
   let cur = seen;
   for (let it = 0; it < 3; it++) {
@@ -186,8 +192,4 @@ export function depthRelief(seen, n) {
   const rel = new Float32Array(N);
   for (let p = 0; p < N; p++) if (seen[p]) rel[p] = clampTo((d[p] - bg) / (top - bg), 0, 1);
   return rel;
-}
-
-function clampTo(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
 }

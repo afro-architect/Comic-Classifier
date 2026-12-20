@@ -9,17 +9,21 @@
  *
  * Live frames use classical image analysis on a square copy of the frame (96 to
  * 192 px, chosen in Settings). When a panel is drawn, an optional AI cutout
- * (segment.js) replaces the mask with a cleaner one, and an optional AI depth
- * estimate (depth.js) adds a measured relief. Coordinates are normalised to
- * 0..1 of the frame.
+ * (segment.js, run on a sharper copy of the frame, with extra points on thin
+ * parts such as fingers) replaces the mask with a cleaner one, and an optional
+ * AI depth estimate (depth.js) adds a measured relief, orders the primitives
+ * front to back, and splits the scene into depth layers. Coordinates are
+ * normalised to 0..1 of the frame.
  *
  * form = see fit.js
  */
 
 import { buildVolume } from './volume.js';
-import { fitCsg } from './fit.js';
-import { segmentEnabled, segmentFrame, preloadSegmenter } from './segment.js';
-import { depthEnabled, depthRelief, feedDepth } from './depth.js';
+import { fitCsg, fitComponent, formHeightAt } from './fit.js';
+import { buildLayers } from './layers.js';
+import { segmentEnabled, segmentFrame, segmentMore, preloadSegmenter } from './segment.js';
+import { depthEnabled, depthRelief, depthScene, feedDepth } from './depth.js';
+import { grabHires } from '../lib/frameSource.js';
 
 let W = 192;
 try {
@@ -29,7 +33,7 @@ try {
   W = 192;
 }
 const hasDom = typeof document !== 'undefined';
-const MAX_FORMS = 7;
+const MAX_FORMS = 9;
 
 /** Analysis resolution in pixels (square). */
 export function detailPx() {
@@ -138,6 +142,118 @@ function simpleForm(op, px, n) {
   };
 }
 
+function dilate(src, n) {
+  const out = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      let on = 0;
+      for (let dy = -1; dy <= 1 && !on; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          const yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < n && yy < n && src[yy * n + xx]) {
+            on = 1;
+            break;
+          }
+        }
+      }
+      out[y * n + x] = on;
+    }
+  }
+  return out;
+}
+
+/**
+ * Extra prompts for the AI cutout. Positive points go on parts of the colour
+ * mask that sit right next to the cutout but were left out (fingers); one
+ * negative point goes where the cutout runs off the frame edge (an arm).
+ */
+function refinePoints(cmask, soft, n) {
+  const N = n * n;
+  const positive = [];
+  const negative = [];
+  const S = new Uint8Array(N);
+  let area = 0;
+  for (let p = 0; p < N; p++) {
+    if (soft[p] > 0.5) {
+      S[p] = 1;
+      area++;
+    }
+  }
+  if (!cmask || area < 0.03 * N) return { positive, negative };
+
+  let near = S;
+  for (let it = 0; it < 6; it++) near = dilate(near, n);
+  const cand = new Uint8Array(N);
+  for (let p = 0; p < N; p++) if (cmask[p] && !S[p] && near[p]) cand[p] = 1;
+  const comps = label(cand, n)
+    .comps.filter((c) => c.area >= 6)
+    .sort((a, b) => b.area - a.area)
+    .slice(0, 4);
+  for (const c of comps) {
+    let cx = 0;
+    let cy = 0;
+    for (const p of c.px) { cx += p % n; cy += (p / n) | 0; }
+    cx /= c.area;
+    cy /= c.area;
+    let best = c.px[0];
+    let bd = 1e9;
+    for (const p of c.px) {
+      const d = Math.hypot((p % n) - cx, ((p / n) | 0) - cy);
+      if (d < bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    positive.push({ x: ((best % n) + 0.5) / n, y: (((best / n) | 0) + 0.5) / n });
+  }
+
+  // the cutout reaching the frame edge over a short stretch is usually an arm
+  let bx = 0;
+  let by = 0;
+  let bc = 0;
+  for (let i = 0; i < n; i++) {
+    for (const p of [i, (n - 1) * n + i, i * n, i * n + n - 1]) {
+      if (S[p]) {
+        bx += p % n;
+        by += (p / n) | 0;
+        bc++;
+      }
+    }
+  }
+  if (bc >= 4 && bc < 0.4 * n && area > 0.08 * N) negative.push({ x: (bx / bc + 0.5) / n, y: (by / bc + 0.5) / n });
+  return { positive, negative };
+}
+
+function plausible(first, second, n) {
+  let a1 = 0;
+  let a2 = 0;
+  for (let p = 0; p < n * n; p++) {
+    if (first[p] > 0.5) a1++;
+    if (second[p] > 0.5) a2++;
+  }
+  return a2 >= 0.6 * a1 && a2 <= 1.5 * a1 + 0.03 * n * n;
+}
+
+/** Give each additive primitive the average depth of the object pixels it covers (larger = nearer). */
+function assignDepthOrder(sheet) {
+  const { n, depth, seen, forms } = sheet;
+  for (const f of forms) {
+    if (f.op !== 'add') continue;
+    let s = 0;
+    let c = 0;
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const p = y * n + x;
+        if (!seen[p] || formHeightAt(f, x, y, n) === -1) continue;
+        s += depth[p];
+        c++;
+      }
+    }
+    if (c > 10) f.z = s / c;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* main extraction (pure: RGBA bytes in, forms out)                    */
 /* ------------------------------------------------------------------ */
@@ -180,6 +296,7 @@ export function extractFromRGBA(data, n = W, softIn = null) {
     }
   }
   mask = sm;
+  const classical = mask;
 
   // AI cutout: use it instead of the colour mask when it found a sensible object
   if (soft) {
@@ -259,12 +376,20 @@ export function extractFromRGBA(data, n = W, softIn = null) {
     }
   }
 
-  // additive: separate blobs (handles, attachments, a second object)
+  // additive: separate blobs (handles, fingers, attachments, a second object); with the
+  // AI cutout even small ones count, and each gets its own best-fitting primitive
+  const extraMin = soft ? 0.004 : 0.02;
   const extras = comps
-    .filter((c) => c.id !== main.id && c.area >= 0.02 * N)
+    .filter((c) => c.id !== main.id && c.area >= extraMin * N)
     .sort((a, b) => b.area - a.area)
-    .slice(0, 2);
-  for (const e of extras) forms.push(simpleForm('add', e.px, n));
+    .slice(0, soft ? 5 : 2);
+  for (const e of extras) {
+    const f = soft ? fitComponent(e.px, n) : null;
+    if (f) {
+      f.op = 'add';
+      forms.push(f);
+    } else forms.push(simpleForm('add', e.px, n));
+  }
 
   // everything the camera saw: the main object plus any extra blobs
   const seen = new Uint8Array(N);
@@ -277,7 +402,7 @@ export function extractFromRGBA(data, n = W, softIn = null) {
   const blobs = comps.filter((c) => c.area >= 0.015 * N).length;
   const crowded = !soft && (blobs >= 4 || coverage / N > 0.55);
 
-  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded, data, soft: soft || undefined };
+  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded, data, soft: soft || undefined, cmask: classical };
 }
 
 /* ------------------------------------------------------------------ */
@@ -367,6 +492,7 @@ export function currentShape() {
 let work = null;
 let latest = null;
 let lastSrc = null;
+let lastHi = null;
 const cache = new Map();
 
 // no object found in the live frame
@@ -395,8 +521,10 @@ export function observe(src) {
   if (!hasDom) return;
   try {
     preloadSegmenter();
-    feedDepth(src);
     lastSrc = src;
+    // a sharper copy of the same frame for the cutout and depth models
+    lastHi = grabHires(448);
+    feedDepth(lastHi || src);
     if (!work) {
       work = document.createElement('canvas');
       work.width = W;
@@ -412,19 +540,26 @@ export function observe(src) {
 
 /**
  * What the camera saw for one panel. The first (live) build snapshots the
- * newest frame analysis, optionally refines the mask with the AI cutout and
- * adds the AI depth relief, then builds its height field and outlines (the
- * costly part, done once per panel rather than every frame); later rebuilds
- * (thumbnails, exports) reuse that snapshot.
+ * newest frame analysis, optionally refines the mask with the AI cutout (and
+ * extra prompts for fingers and arms), adds the AI depth relief, orders the
+ * primitives and splits the scene into layers, then builds its height field
+ * and outlines (the costly part, done once per panel rather than every
+ * frame); later rebuilds (thumbnails, exports) reuse that snapshot.
  */
 export function resolveForms(input) {
   const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
   const live = input.t && Date.now() - input.t < 1500;
   if (live) {
     if (latest && latest.seen && !latest.vol) {
-      if (segmentEnabled() && lastSrc && !latest.soft) {
-        const soft = segmentFrame(lastSrc, latest.n);
+      const pic = lastHi || lastSrc;
+      if (segmentEnabled() && pic && !latest.soft) {
+        let soft = segmentFrame(pic, latest.n);
         if (soft) {
+          const pts = refinePoints(latest.cmask, soft, latest.n);
+          if (pts.positive.length || pts.negative.length) {
+            const more = segmentMore(latest.n, pts.positive, pts.negative);
+            if (more && plausible(soft, more, latest.n)) soft = more;
+          }
           const again = extractFromRGBA(latest.data, latest.n, soft);
           if (again && again.seen) latest = again;
         }
@@ -432,18 +567,32 @@ export function resolveForms(input) {
       if (depthEnabled() && !latest.depth) {
         try {
           const rel = depthRelief(latest.seen, latest.n);
-          if (rel) latest.depth = rel;
+          if (rel) {
+            latest.depth = rel;
+            assignDepthOrder(latest);
+            const scene3 = depthScene(latest.n);
+            if (scene3) latest.layers = buildLayers(scene3, latest.seen, latest.n);
+          }
         } catch (e) {
           /* no depth: the fitted primitives shape the relief */
         }
       }
       try {
         latest.vol = buildVolume(latest.data, latest.n, latest);
+        if (latest.vol) latest.vol.layers = latest.layers || null;
       } catch (e) {
         latest.vol = null;
       }
     }
-    const snap = { ...(latest || NONE), data: undefined, soft: undefined, depth: undefined, unknown: scene.unknown, reason: scene.reason };
+    const snap = {
+      ...(latest || NONE),
+      data: undefined,
+      soft: undefined,
+      depth: undefined,
+      cmask: undefined,
+      unknown: scene.unknown,
+      reason: scene.reason,
+    };
     cache.set(key, snap);
     if (cache.size > 60) cache.delete(cache.keys().next().value);
     return snap;
