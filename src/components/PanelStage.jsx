@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { mergePrims } from '../artist/ink.js';
 import { InkFrame } from './hand.jsx';
+import { getAnalysis, subscribeAnalysis } from '../ml/forms.js';
 
 /** Renders a built panel as live SVG. Text stays as <text> so it stays crisp. */
 export function PanelSVG({ panel, className = '', rotate = true, ariaLabel }) {
@@ -57,9 +58,74 @@ export function PanelSkeleton() {
   );
 }
 
+const STEPS = ['watching', 'cutout', 'fingers', 'depth', 'drawing', 'ready'];
+
+const WORKING = {
+  watching: 'holding steady',
+  cutout: 'cutting the object out',
+  fingers: 'checking fingers and handles',
+  depth: 'measuring depth',
+  drawing: 'building the drawing',
+};
+
+/** What the artist is doing right now, with a running timer. */
+export function AnalysisStrip() {
+  const [, setTick] = React.useState(0);
+  React.useEffect(() => {
+    const off = subscribeAnalysis(() => setTick((n) => n + 1));
+    const id = setInterval(() => setTick((n) => n + 1), 200);
+    return () => {
+      off();
+      clearInterval(id);
+    };
+  }, []);
+
+  const a = getAnalysis();
+  const now = Date.now();
+  const secs = Math.max(0, (now - a.since) / 1000);
+  const offline = !a.lastObs || now - a.lastObs > 3000;
+
+  let text;
+  let color = '#8d8676';
+  let pulse = false;
+  if (offline) {
+    text = 'waiting for live camera predictions';
+  } else if (a.stage === 'ready') {
+    text = `studied · ready ${secs.toFixed(0)}s ago`;
+    color = '#3f6a22';
+  } else if (WORKING[a.stage]) {
+    text = `${WORKING[a.stage]} · ${secs.toFixed(1)}s`;
+    color = '#b8322a';
+    pulse = true;
+  } else if (a.stage === 'paused') {
+    text = 'paused while recording';
+  } else if (a.stage === 'crowded') {
+    text = 'too busy to pick one object — try a plainer background';
+  } else {
+    text = 'looking for an object';
+  }
+  const at = offline ? -1 : STEPS.indexOf(a.stage);
+
+  return (
+    <div className="flex items-center gap-2 px-3 pb-1 pt-2" role="status" aria-live="polite">
+      <span
+        className={pulse ? 'inline-block h-2.5 w-2.5 shrink-0 animate-pulse rounded-full' : 'inline-block h-2.5 w-2.5 shrink-0 rounded-full'}
+        style={{ background: color }}
+      />
+      <span className="font-letter text-[15px] text-ink70">{text}</span>
+      <span className="ml-auto flex items-center gap-1" aria-hidden="true">
+        {STEPS.map((s, i) => (
+          <span key={s} className="inline-block h-1.5 w-4 rounded-full" style={{ background: i <= at ? color : '#d8d2c2' }} />
+        ))}
+      </span>
+    </div>
+  );
+}
+
 export default function PanelStage({ panel, loading, badge, children }) {
   return (
     <div className="relative">
+      <AnalysisStrip />
       <div className="relative p-2 sm:p-3">
         <InkFrameWrap>
           {loading || !panel ? (
