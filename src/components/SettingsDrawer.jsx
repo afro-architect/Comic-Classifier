@@ -1,10 +1,12 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { HandButton, HandInput, HandSlider, HandToggle, InkFrame, useSize, InkX } from './hand.jsx';
+import { constructionOn } from '../ml/forms.js';
 
 export default function SettingsDrawer({ open, onClose, settings, setSettings, onReink, reinkState, hasPanels }) {
   const ref = useRef(null);
   const { w, h } = useSize(ref);
   const panelRef = useRef(null);
+  const [construction, setConstruction] = useState(() => constructionOn());
 
   useEffect(() => {
     if (!open) return undefined;
@@ -15,6 +17,15 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   }, [open, onClose]);
 
   const set = (k) => (v) => setSettings((s) => ({ ...s, [k]: v }));
+
+  const setConstructionLines = (v) => {
+    setConstruction(v);
+    try {
+      localStorage.setItem('cc.construction', v ? 'on' : 'off');
+    } catch (e) {
+      /* storage blocked: the toggle still reflects this session only */
+    }
+  };
 
   if (!open) return null;
   return (
@@ -123,6 +134,13 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
               <h3 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-ink70">Studio</h3>
               <HandToggle seed="mir" checked={settings.mirrored} onChange={set('mirrored')} label="Mirror the camera" />
               <HandToggle seed="autos" checked={settings.autoStrip} onChange={set('autoStrip')} label="Auto-append panels to the strip" hint="Off = only the big panel updates." />
+              <HandToggle
+                seed="cons"
+                checked={construction}
+                onChange={setConstructionLines}
+                label="Construction lines under the drawing"
+                hint="Shows the boxes, cylinders and cut-aways the camera found. Applies to new panels."
+              />
             </section>
           </div>
         </div>
