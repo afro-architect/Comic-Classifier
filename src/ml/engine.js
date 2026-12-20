@@ -5,15 +5,18 @@
  * default head is a KNN classifier (instant "training"); advanced mode fits a
  * small dense head on the same embeddings.
  *
- * Embeddings are kept in plain Float32Arrays in React state — tensors only
+ * Every embedding is [MobileNet features | silhouette descriptor | valid flag].
+ * Only the features go to the classifier heads; the descriptor rides along so
+ * unknown.js can tell when a live object's outline is unlike the training
+ * samples. Embeddings are plain Float32Arrays in React state — tensors only
  * exist for the length of an inference call, which keeps tf's memory flat.
  */
 
 import * as tf from '@tensorflow/tfjs';
 import * as mobilenetModule from '@tensorflow-models/mobilenet';
 import * as knnClassifier from '@tensorflow-models/knn-classifier';
-import { observe, markScene, sceneState } from './forms.js';
-import { buildBank, nearestSim } from './unknown.js';
+import { observe, markScene, sceneState, currentShape, SHAPE_DIMS } from './forms.js';
+import { buildBank, nearestSim, shapeDistance, unknownEnabled } from './unknown.js';
 
 export const INPUT_SIZE = 224;
 export const EMBEDDING_SIZE = 1280; // mobilenet v2 alpha=0.5 penultimate layer
@@ -24,14 +27,7 @@ export const UNKNOWN_ID = '__unknown__';
 let backbone = null;
 let backbonePromise = null;
 let bank = null;
-
-function unknownOn() {
-  try {
-    return typeof localStorage === 'undefined' || localStorage.getItem('cc.unknown') !== 'off';
-  } catch (e) {
-    return true;
-  }
-}
+let featDim = EMBEDDING_SIZE; // corrected to the real length on the first embed
 
 /**
  * Decide whether the current frame is something the classifier should refuse
@@ -39,7 +35,7 @@ function unknownOn() {
  * which makes the app draw an "unsure" panel instead of a confident guess.
  */
 function flagUnknown(emb, confidences) {
-  if (!confidences || !unknownOn()) {
+  if (!confidences || !unknownEnabled()) {
     markScene({ unknown: false, reason: null });
     return confidences;
   }
@@ -47,9 +43,15 @@ function flagUnknown(emb, confidences) {
   let reason = null;
   if (scene.crowded) reason = 'crowded';
   else if (!scene.object) reason = 'empty';
-  else {
-    const sim = nearestSim(bank, emb);
-    if (bank && bank.floor !== null && sim !== null && sim < bank.floor) reason = 'unmatched';
+  else if (bank) {
+    const sim = nearestSim(bank, emb.subarray(0, featDim));
+    if (bank.floor !== null && sim !== null && sim < bank.floor) reason = 'unmatched';
+    else if (bank.shape) {
+      let topId = null;
+      for (const id of Object.keys(confidences)) if (topId === null || confidences[id] > confidences[topId]) topId = id;
+      const d = topId === null ? null : shapeDistance(bank, emb, featDim, topId);
+      if (d !== null && d > bank.shape.ceil) reason = 'shape';
+    }
   }
   markScene({ unknown: !!reason, reason });
   if (!reason) return confidences;
@@ -83,16 +85,25 @@ export function isReady() {
   return !!backbone;
 }
 
-/** Embed anything drawable (canvas / video / image) into a Float32Array. */
+/**
+ * Embed anything drawable (canvas / video / image) into a Float32Array:
+ * [MobileNet features | silhouette descriptor (SHAPE_DIMS) ].
+ */
 export function embed(source) {
   if (!backbone) throw new Error('backbone not loaded');
   // the capture canvas doubles as the frame for live form extraction
-  if (source && source.nodeName === 'CANVAS') observe(source);
-  return tf.tidy(() => {
+  const isCanvas = !!source && source.nodeName === 'CANVAS';
+  if (isCanvas) observe(source);
+  const feat = tf.tidy(() => {
     const t = backbone.infer(source, true);
     const data = t.dataSync();
     return Float32Array.from(data);
   });
+  featDim = feat.length;
+  const out = new Float32Array(feat.length + SHAPE_DIMS);
+  out.set(feat);
+  if (isCanvas) out.set(currentShape(), feat.length);
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -108,7 +119,7 @@ export function getKnn() {
 
 /** Rebuild the KNN dataset from the class list (id -> Float32Array[]). */
 export function syncKnn(classes) {
-  bank = buildBank(classes);
+  bank = buildBank(classes, featDim);
   const k = getKnn();
   const prev = k.getClassifierDataset();
   Object.values(prev).forEach((t) => t.dispose());
@@ -116,10 +127,9 @@ export function syncKnn(classes) {
   const dataset = {};
   for (const c of classes) {
     if (!c.samples.length) continue;
-    const dim = c.samples[0].emb.length;
-    const flat = new Float32Array(c.samples.length * dim);
-    c.samples.forEach((s, i) => flat.set(s.emb, i * dim));
-    dataset[c.id] = tf.tensor2d(flat, [c.samples.length, dim]);
+    const flat = new Float32Array(c.samples.length * featDim);
+    c.samples.forEach((s, i) => flat.set(s.emb.subarray(0, featDim), i * featDim));
+    dataset[c.id] = tf.tensor2d(flat, [c.samples.length, featDim]);
   }
   if (Object.keys(dataset).length) k.setClassifierDataset(dataset);
   return Object.keys(dataset).length;
@@ -128,7 +138,7 @@ export function syncKnn(classes) {
 export async function knnPredict(emb, k = 3) {
   const kn = getKnn();
   if (kn.getNumClasses() === 0) return null;
-  const t = tf.tensor(emb, [emb.length]);
+  const t = tf.tensor(emb.subarray(0, featDim), [featDim]);
   try {
     const res = await kn.predictClass(t, k);
     if (res) res.confidences = flagUnknown(emb, res.confidences);
@@ -157,14 +167,14 @@ export async function trainDense(classes, { epochs = 20, batchSize = 16, learnin
   disposeDense();
   const usable = classes.filter((c) => c.samples.length > 0);
   denseClassIds = usable.map((c) => c.id);
-  const dim = usable[0].samples[0].emb.length;
+  const dim = featDim;
   const n = usable.reduce((a, c) => a + c.samples.length, 0);
   const xs = new Float32Array(n * dim);
   const ys = new Float32Array(n * usable.length);
   let row = 0;
   usable.forEach((c, ci) => {
     for (const s of c.samples) {
-      xs.set(s.emb, row * dim);
+      xs.set(s.emb.subarray(0, dim), row * dim);
       ys[row * usable.length + ci] = 1;
       row++;
     }
@@ -202,7 +212,7 @@ export async function trainDense(classes, { epochs = 20, batchSize = 16, learnin
 export function densePredict(emb) {
   if (!denseModel) return null;
   const res = tf.tidy(() => {
-    const t = tf.tensor2d(emb, [1, emb.length]);
+    const t = tf.tensor2d(emb.subarray(0, featDim), [1, featDim]);
     const out = denseModel.predict(t);
     const scores = out.dataSync();
     const confidences = {};

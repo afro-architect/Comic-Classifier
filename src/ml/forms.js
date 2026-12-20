@@ -324,12 +324,79 @@ export function extractFromRGBA(data, n = W) {
 }
 
 /* ------------------------------------------------------------------ */
+/* silhouette descriptor (stored with every training sample)           */
+/* ------------------------------------------------------------------ */
+
+export const SHAPE_DIMS = 27;
+const KINDS = ['box', 'cylinder', 'sphere', 'cone'];
+
+/**
+ * 27 numbers: fill, log aspect, bbox share of frame, holes, form kind (4),
+ * compactness, interior edge count, 16-bin radial outline profile, and a
+ * trailing 1 meaning "this descriptor is real".
+ */
+export function shapeFrom(res) {
+  const v = new Float32Array(SHAPE_DIMS);
+  if (!res || !res.seen || !res.vol) return v;
+  const n = res.n;
+  const seen = res.seen;
+  let cx = 0, cy = 0, area = 0, x0 = n, y0 = n, x1 = 0, y1 = 0;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      if (!seen[y * n + x]) continue;
+      cx += x; cy += y; area++;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (!area) return v;
+  cx /= area; cy /= area;
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  v[0] = area / (bw * bh);
+  v[1] = Math.log(bw / bh);
+  v[2] = (bw * bh) / (n * n);
+  v[3] = Math.min(3, Math.max(0, res.vol.outlines.length - 1)) / 3;
+  const k = KINDS.indexOf(res.forms[0] && res.forms[0].kind);
+  if (k >= 0) v[4 + k] = 1;
+  const ring = res.vol.outlines[0];
+  if (ring) {
+    let per = 0;
+    for (let i = 0; i < ring.pts.length; i++) {
+      const a = ring.pts[i];
+      const b = ring.pts[(i + 1) % ring.pts.length];
+      per += Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    v[8] = Math.min(4, (per * per) / (4 * Math.PI * area)) / 4;
+  }
+  v[9] = Math.min(6, res.vol.inner.length) / 6;
+  const scale = Math.sqrt(area);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      if (!seen[y * n + x]) continue;
+      const a = Math.atan2(y - cy, x - cx);
+      const bin = Math.min(15, Math.floor(((a + Math.PI) / (2 * Math.PI)) * 16));
+      const r = Math.min(3, Math.hypot(x - cx, y - cy) / scale) / 3;
+      if (r > v[10 + bin]) v[10 + bin] = r;
+    }
+  }
+  v[SHAPE_DIMS - 1] = 1;
+  return v;
+}
+
+/** Descriptor of the most recently observed frame. */
+export function currentShape() {
+  return shapeFrom(latest);
+}
+
+/* ------------------------------------------------------------------ */
 /* live observation + per-panel snapshots                              */
 /* ------------------------------------------------------------------ */
 
 let work = null;
 let latest = null;
-let lastT = 0;
 const cache = new Map();
 
 // no object found in the live frame
@@ -353,12 +420,9 @@ export function sceneState() {
   return { object: !!latest && latest.source === 'live', crowded: !!(latest && latest.crowded) };
 }
 
-/** Called with the 224px capture canvas on every embed; throttled. */
+/** Called with the 224px capture canvas on every embed. */
 export function observe(src) {
   if (!hasDom) return;
-  const now = performance.now();
-  if (now - lastT < 160) return;
-  lastT = now;
   try {
     if (!work) {
       work = document.createElement('canvas');
@@ -391,10 +455,22 @@ export function resolveForms(input) {
   return cache.get(key) || FALLBACK;
 }
 
+let construction = true;
+try {
+  construction = typeof localStorage === 'undefined' || localStorage.getItem('cc.construction') !== 'off';
+} catch (e) {
+  construction = true;
+}
+
 export function constructionOn() {
+  return construction;
+}
+
+export function setConstructionOn(v) {
+  construction = !!v;
   try {
-    return typeof localStorage === 'undefined' || localStorage.getItem('cc.construction') !== 'off';
+    localStorage.setItem('cc.construction', v ? 'on' : 'off');
   } catch (e) {
-    return true;
+    /* storage blocked: the setting still holds for this session */
   }
 }

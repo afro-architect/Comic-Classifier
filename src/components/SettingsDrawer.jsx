@@ -1,19 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HandButton, HandInput, HandSlider, HandToggle, InkFrame, useSize, InkX } from './hand.jsx';
-import { constructionOn } from '../ml/forms.js';
+import { constructionOn, setConstructionOn } from '../ml/forms.js';
+import { unknownEnabled, setUnknownEnabled } from '../ml/unknown.js';
 
 export default function SettingsDrawer({ open, onClose, settings, setSettings, onReink, reinkState, hasPanels }) {
   const ref = useRef(null);
   const { w, h } = useSize(ref);
   const panelRef = useRef(null);
   const [construction, setConstruction] = useState(() => constructionOn());
-  const [flagUnsure, setFlagUnsure] = useState(() => {
-    try {
-      return localStorage.getItem('cc.unknown') !== 'off';
-    } catch (e) {
-      return true;
-    }
-  });
+  const [flagUnsure, setFlagUnsure] = useState(() => unknownEnabled());
 
   useEffect(() => {
     if (!open) return undefined;
@@ -27,20 +22,12 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
 
   const setConstructionLines = (v) => {
     setConstruction(v);
-    try {
-      localStorage.setItem('cc.construction', v ? 'on' : 'off');
-    } catch (e) {
-      /* storage blocked: the toggle still reflects this session only */
-    }
+    setConstructionOn(v);
   };
 
   const setUnsureFlag = (v) => {
     setFlagUnsure(v);
-    try {
-      localStorage.setItem('cc.unknown', v ? 'on' : 'off');
-    } catch (e) {
-      /* storage blocked: the toggle still reflects this session only */
-    }
+    setUnknownEnabled(v);
   };
 
   if (!open) return null;
@@ -162,7 +149,7 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
                 checked={flagUnsure}
                 onChange={setUnsureFlag}
                 label="Draw unfamiliar scenes as unsure"
-                hint="Flags empty frames, crowded rooms and objects unlike your samples. Off = always name the nearest class."
+                hint="Flags empty frames, crowded rooms, and objects whose look or outline differs from your samples. Off = always name the nearest class."
               />
             </section>
           </div>
