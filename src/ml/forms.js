@@ -4,16 +4,15 @@
  * Reduces the current camera frame to a seen mask plus a short list of boolean
  * primitives (additive and subtractive boxes, rounded boxes, capsules,
  * ellipsoids, cones, frustums, tori). The primitives become construction lines
- * and shape the height field that volume.js builds from the mask (built
- * lazily, only when a panel is drawn).
+ * and shape the height field that volume.js builds from the mask.
  *
  * Live frames use classical image analysis on a square copy of the frame (96 to
- * 192 px, chosen in Settings). When a panel is drawn, an optional AI cutout
- * (segment.js, run on a sharper copy of the frame, with extra points on thin
- * parts such as fingers) replaces the mask with a cleaner one, and an optional
- * AI depth estimate (depth.js) adds a measured relief, orders the primitives
- * front to back, and splits the scene into depth layers. Coordinates are
- * normalised to 0..1 of the frame.
+ * 192 px, chosen in Settings), at most a few times a second. Once an object has
+ * held steady for a moment, the heavy work (AI cutout with extra prompts for
+ * fingers, AI depth, depth layers, the height field) runs in the background in
+ * short steps with pauses between them, so taps stay responsive, and the result
+ * is kept ready for the next panel. A status feed (getAnalysis) tells the
+ * interface which step is running. Coordinates are normalised to 0..1.
  *
  * form = see fit.js
  */
@@ -49,6 +48,37 @@ export function setDetailPx(v) {
   } catch (e) {
     /* storage blocked: the setting still holds for this session */
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* status feed for the interface                                       */
+/* ------------------------------------------------------------------ */
+
+const A = { stage: 'idle', since: Date.now() };
+const subs = new Set();
+let lastObs = 0;
+
+function setStage(stage, since) {
+  if (A.stage === stage) return;
+  A.stage = stage;
+  A.since = since || Date.now();
+  subs.forEach((f) => {
+    try {
+      f();
+    } catch (e) {
+      /* a listener failed: ignore */
+    }
+  });
+}
+
+/** { stage, since, lastObs }: stage is idle, crowded, paused, watching, cutout, fingers, depth, drawing or ready. */
+export function getAnalysis() {
+  return { stage: A.stage, since: A.since, lastObs };
+}
+
+export function subscribeAnalysis(fn) {
+  subs.add(fn);
+  return () => subs.delete(fn);
 }
 
 /* ------------------------------------------------------------------ */
@@ -183,13 +213,13 @@ function refinePoints(cmask, soft, n) {
   if (!cmask || area < 0.03 * N) return { positive, negative };
 
   let near = S;
-  for (let it = 0; it < 6; it++) near = dilate(near, n);
+  for (let it = 0; it < 8; it++) near = dilate(near, n);
   const cand = new Uint8Array(N);
   for (let p = 0; p < N; p++) if (cmask[p] && !S[p] && near[p]) cand[p] = 1;
   const comps = label(cand, n)
-    .comps.filter((c) => c.area >= 6)
+    .comps.filter((c) => c.area >= 3)
     .sort((a, b) => b.area - a.area)
-    .slice(0, 4);
+    .slice(0, 5);
   for (const c of comps) {
     let cx = 0;
     let cy = 0;
@@ -254,6 +284,23 @@ function assignDepthOrder(sheet) {
   }
 }
 
+/** Size and centre of the seen mask, to tell when the object has changed. */
+function sigOf(res) {
+  if (!res || !res.seen) return null;
+  const n = res.n;
+  let a = 0;
+  let sx = 0;
+  let sy = 0;
+  for (let p = 0; p < n * n; p++) {
+    if (res.seen[p]) {
+      a++;
+      sx += p % n;
+      sy += (p / n) | 0;
+    }
+  }
+  return a ? { a, cx: sx / a / n, cy: sy / a / n } : null;
+}
+
 /* ------------------------------------------------------------------ */
 /* main extraction (pure: RGBA bytes in, forms out)                    */
 /* ------------------------------------------------------------------ */
@@ -308,8 +355,20 @@ export function extractFromRGBA(data, n = W, softIn = null) {
         a++;
       }
     }
-    if (a >= 0.03 * N && a <= 0.8 * N) mask = sg;
-    else soft = null;
+    if (a >= 0.03 * N && a <= 0.8 * N) {
+      mask = sg;
+      // the cutout tends to fill handle loops and the mouth of a mug; the colour mask still
+      // shows them as enclosed background, so cut those openings back out
+      const inv = new Uint8Array(N);
+      for (let p = 0; p < N; p++) inv[p] = classical[p] ? 0 : 1;
+      for (const c of label(inv, n).comps) {
+        if (c.touches || c.area < 0.004 * N || c.area > 0.08 * N) continue;
+        let inside = 0;
+        for (const p of c.px) if (mask[p]) inside++;
+        if (inside < 0.9 * c.area) continue;
+        for (const p of c.px) mask[p] = 0;
+      }
+    } else soft = null;
   }
 
   const { comps } = label(mask, n);
@@ -349,14 +408,15 @@ export function extractFromRGBA(data, n = W, softIn = null) {
   for (let p = 0; p < N; p++) bgMask[p] = mask[p] ? 0 : 1;
   const bgLab = label(bgMask, n);
   const mainBox = aabb(main.px, n);
+  const holeMin = soft ? 0.004 : 0.012;
   const holes = bgLab.comps
-    .filter((c) => !c.touches && c.area >= 0.012 * N)
+    .filter((c) => !c.touches && c.area >= holeMin * N)
     .filter((c) => {
       const b = aabb(c.px, n);
       return b.x0 >= mainBox.x0 && b.x1 <= mainBox.x1 && b.y0 >= mainBox.y0 && b.y1 <= mainBox.y1;
     })
     .sort((a, b) => b.area - a.area)
-    .slice(0, 2);
+    .slice(0, soft ? 3 : 2);
   for (const h of holes) forms.push(simpleForm('sub', h.px, n));
 
   if (holes.length) {
@@ -486,13 +546,20 @@ export function currentShape() {
 }
 
 /* ------------------------------------------------------------------ */
-/* live observation + per-panel snapshots                              */
+/* live observation, background preparation, per-panel snapshots       */
 /* ------------------------------------------------------------------ */
 
 let work = null;
 let latest = null;
 let lastSrc = null;
 let lastHi = null;
+let lastExtract = 0;
+let lastDepthFeed = 0;
+let objSince = 0;
+let lastObj = 0;
+let prepBusy = false;
+let ready = null; // { res, t, sig }
+const calls = [];
 const cache = new Map();
 
 // no object found in the live frame
@@ -516,15 +583,127 @@ export function sceneState() {
   return { object: !!latest && latest.source === 'live', crowded: !!(latest && latest.crowded) };
 }
 
+/**
+ * The heavy per-panel work as a list of steps: each `yield` names the step about to
+ * run, so the caller can show it and give the browser a breather before it starts.
+ * `ctx.res` is the extraction result being improved; `pic` is the sharp frame.
+ */
+function* enrichSteps(ctx, pic) {
+  let res = ctx.res;
+  if (segmentEnabled() && pic && !res.soft) {
+    yield 'cutout';
+    let soft = segmentFrame(pic, res.n);
+    if (soft) {
+      yield 'fingers';
+      const pts = refinePoints(res.cmask, soft, res.n);
+      if (pts.positive.length || pts.negative.length) {
+        const more = segmentMore(res.n, pts.positive, pts.negative);
+        if (more && plausible(soft, more, res.n)) soft = more;
+      }
+      const again = extractFromRGBA(res.data, res.n, soft);
+      if (again && again.seen) {
+        res = again;
+        ctx.res = res;
+      }
+    }
+  }
+  if (depthEnabled() && !res.depth) {
+    yield 'depth';
+    try {
+      const rel = depthRelief(res.seen, res.n);
+      if (rel) {
+        res.depth = rel;
+        assignDepthOrder(res);
+        const scene3 = depthScene(res.n);
+        if (scene3) res.layers = buildLayers(scene3, res.seen, res.n);
+      }
+    } catch (e) {
+      /* no depth: the fitted primitives shape the relief */
+    }
+  }
+  yield 'drawing';
+  try {
+    res.vol = buildVolume(res.data, res.n, res);
+    if (res.vol) res.vol.layers = res.layers || null;
+  } catch (e) {
+    res.vol = null;
+  }
+}
+
+const pause = () => new Promise((r) => setTimeout(r, 40));
+
+async function runPrep(base) {
+  prepBusy = true;
+  const sig = sigOf(base);
+  const ctx = { res: base };
+  try {
+    const gen = enrichSteps(ctx, grabHires(448) || lastSrc);
+    for (;;) {
+      const step = gen.next();
+      if (step.done) break;
+      setStage(step.value);
+      // eslint-disable-next-line no-await-in-loop
+      await pause();
+      if (Date.now() - lastObs > 3000) {
+        setStage('idle');
+        return;
+      }
+    }
+    if (ctx.res && ctx.res.vol !== undefined) {
+      ready = { res: ctx.res, t: Date.now(), sig };
+      setStage('ready', ready.t);
+    } else setStage('idle');
+  } catch (e) {
+    setStage('idle');
+  } finally {
+    prepBusy = false;
+  }
+}
+
+function maybePrep(now, recording) {
+  if (prepBusy) return;
+  if (recording) {
+    setStage('paused');
+    return;
+  }
+  const sc = latest;
+  if (!sc || sc.source !== 'live' || !sc.seen) {
+    setStage(sc && sc.crowded ? 'crowded' : 'idle');
+    return;
+  }
+  if (ready && now - ready.t < 5000) {
+    setStage('ready', ready.t);
+    return;
+  }
+  if (!objSince || now - objSince < 600) {
+    setStage('watching', objSince || now);
+    return;
+  }
+  runPrep(sc);
+}
+
 /** Called with the 224px capture canvas on every embed. */
 export function observe(src) {
   if (!hasDom) return;
+  const now = Date.now();
+  lastObs = now;
+  calls.push(now);
+  while (calls.length && now - calls[0] > 1000) calls.shift();
+  // seven or more captures a second means samples are being recorded
+  const recording = calls.length >= 7;
   try {
     preloadSegmenter();
     lastSrc = src;
-    // a sharper copy of the same frame for the cutout and depth models
-    lastHi = grabHires(448);
-    feedDepth(lastHi || src);
+    if (!recording && now - lastDepthFeed >= 2000) {
+      lastDepthFeed = now;
+      lastHi = grabHires(448);
+      feedDepth(lastHi || src);
+    }
+    if (latest && now - lastExtract < 250) {
+      maybePrep(now, recording);
+      return;
+    }
+    lastExtract = now;
     if (!work) {
       work = document.createElement('canvas');
       work.width = W;
@@ -533,59 +712,45 @@ export function observe(src) {
     const ctx = work.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(src, 0, 0, W, W);
     latest = extractFromRGBA(ctx.getImageData(0, 0, W, W).data, W);
+
+    if (latest && latest.source === 'live') {
+      if (!objSince) objSince = now;
+      lastObj = now;
+      const sg = sigOf(latest);
+      if (ready && sg && ready.sig) {
+        const moved = Math.hypot(sg.cx - ready.sig.cx, sg.cy - ready.sig.cy);
+        if (moved > 0.15 || Math.abs(sg.a - ready.sig.a) > 0.35 * ready.sig.a) ready = null;
+      }
+    } else if (now - lastObj > 1200) {
+      objSince = 0;
+      ready = null;
+    }
+    maybePrep(now, recording);
   } catch (e) {
     latest = null;
   }
 }
 
 /**
- * What the camera saw for one panel. The first (live) build snapshots the
- * newest frame analysis, optionally refines the mask with the AI cutout (and
- * extra prompts for fingers and arms), adds the AI depth relief, orders the
- * primitives and splits the scene into layers, then builds its height field
- * and outlines (the costly part, done once per panel rather than every
- * frame); later rebuilds (thumbnails, exports) reuse that snapshot.
+ * What the camera saw for one panel. Normally the background preparation has
+ * already finished, so this just snapshots it. If it has not, the same steps run
+ * here in one go. Later rebuilds (thumbnails, exports) reuse the stored snapshot.
  */
 export function resolveForms(input) {
   const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
   const live = input.t && Date.now() - input.t < 1500;
   if (live) {
-    if (latest && latest.seen && !latest.vol) {
-      const pic = lastHi || lastSrc;
-      if (segmentEnabled() && pic && !latest.soft) {
-        let soft = segmentFrame(pic, latest.n);
-        if (soft) {
-          const pts = refinePoints(latest.cmask, soft, latest.n);
-          if (pts.positive.length || pts.negative.length) {
-            const more = segmentMore(latest.n, pts.positive, pts.negative);
-            if (more && plausible(soft, more, latest.n)) soft = more;
-          }
-          const again = extractFromRGBA(latest.data, latest.n, soft);
-          if (again && again.seen) latest = again;
-        }
-      }
-      if (depthEnabled() && !latest.depth) {
-        try {
-          const rel = depthRelief(latest.seen, latest.n);
-          if (rel) {
-            latest.depth = rel;
-            assignDepthOrder(latest);
-            const scene3 = depthScene(latest.n);
-            if (scene3) latest.layers = buildLayers(scene3, latest.seen, latest.n);
-          }
-        } catch (e) {
-          /* no depth: the fitted primitives shape the relief */
-        }
-      }
-      try {
-        latest.vol = buildVolume(latest.data, latest.n, latest);
-        if (latest.vol) latest.vol.layers = latest.layers || null;
-      } catch (e) {
-        latest.vol = null;
-      }
+    let src = latest;
+    if (ready && Date.now() - ready.t < 8000) src = ready.res;
+    else if (latest && latest.seen && !latest.vol) {
+      const ctx = { res: latest };
+      // eslint-disable-next-line no-empty, no-unused-vars
+      for (const _step of enrichSteps(ctx, lastHi || lastSrc)) {}
+      latest = ctx.res;
+      src = latest;
     }
     const snap = {
-      ...(latest || NONE),
+      ...(src || NONE),
       data: undefined,
       soft: undefined,
       depth: undefined,
