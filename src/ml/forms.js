@@ -1,0 +1,382 @@
+/**
+ * forms.js - live "form sheet" extraction.
+ *
+ * Reduces the current camera frame to a short list of boolean primitives
+ * (additive and subtractive boxes, cylinders, spheres, cones) that the artist
+ * agent draws as construction lines under the inked motif.
+ *
+ * Everything is classical image analysis on a 64x64 copy of the frame: no
+ * model, no network. Coordinates are normalised to 0..1 of the frame.
+ *
+ * form = { op: 'add' | 'sub', kind: 'box' | 'sphere' | 'cylinder' | 'cone',
+ *          cx, cy, w, h, angle, apex? }
+ */
+
+const W = 64;
+const hasDom = typeof document !== 'undefined';
+const MAX_FORMS = 5;
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+function median(arr) {
+  const a = Array.from(arr).sort((x, y) => x - y);
+  return a[a.length >> 1];
+}
+
+function otsu(vals, max) {
+  const BINS = 64;
+  const hist = new Float64Array(BINS);
+  for (const v of vals) hist[Math.min(BINS - 1, Math.floor((v / max) * BINS))]++;
+  const total = vals.length;
+  let sumAll = 0;
+  for (let i = 0; i < BINS; i++) sumAll += i * hist[i];
+  let wB = 0;
+  let sumB = 0;
+  let best = 0;
+  let bestT = 0;
+  for (let t = 0; t < BINS; t++) {
+    wB += hist[t];
+    if (!wB) continue;
+    const wF = total - wB;
+    if (!wF) break;
+    sumB += t * hist[t];
+    const mB = sumB / wB;
+    const mF = (sumAll - sumB) / wF;
+    const between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > best) {
+      best = between;
+      bestT = t;
+    }
+  }
+  return ((bestT + 1) / BINS) * max;
+}
+
+function label(mask, n) {
+  const ids = new Int32Array(n * n).fill(-1);
+  const comps = [];
+  const stack = [];
+  for (let s = 0; s < n * n; s++) {
+    if (!mask[s] || ids[s] !== -1) continue;
+    const id = comps.length;
+    const px = [];
+    let touches = false;
+    ids[s] = id;
+    stack.push(s);
+    while (stack.length) {
+      const p = stack.pop();
+      px.push(p);
+      const x = p % n;
+      const y = (p / n) | 0;
+      if (x === 0 || y === 0 || x === n - 1 || y === n - 1) touches = true;
+      if (x > 0 && mask[p - 1] && ids[p - 1] === -1) { ids[p - 1] = id; stack.push(p - 1); }
+      if (x < n - 1 && mask[p + 1] && ids[p + 1] === -1) { ids[p + 1] = id; stack.push(p + 1); }
+      if (y > 0 && mask[p - n] && ids[p - n] === -1) { ids[p - n] = id; stack.push(p - n); }
+      if (y < n - 1 && mask[p + n] && ids[p + n] === -1) { ids[p + n] = id; stack.push(p + n); }
+    }
+    comps.push({ id, px, area: px.length, touches });
+  }
+  return { ids, comps };
+}
+
+function aabb(px, n) {
+  let x0 = n, y0 = n, x1 = 0, y1 = 0;
+  for (const p of px) {
+    const x = p % n;
+    const y = (p / n) | 0;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  return { x0, y0, x1, y1, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+function simpleForm(op, px, n) {
+  const b = aabb(px, n);
+  const fill = px.length / (b.w * b.h);
+  return {
+    op,
+    kind: fill < 0.9 ? 'sphere' : 'box',
+    cx: (b.x0 + b.w / 2) / n,
+    cy: (b.y0 + b.h / 2) / n,
+    w: b.w / n,
+    h: b.h / n,
+    angle: 0,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* main extraction (pure: RGBA bytes in, forms out)                    */
+/* ------------------------------------------------------------------ */
+
+export function extractFromRGBA(data, n = W) {
+  const N = n * n;
+
+  // background colour = median of the border pixels, per channel
+  const br = [], bg = [], bb = [];
+  const addBorder = (x, y) => {
+    const i = (y * n + x) * 4;
+    br.push(data[i]); bg.push(data[i + 1]); bb.push(data[i + 2]);
+  };
+  for (let i = 0; i < n; i++) {
+    addBorder(i, 0); addBorder(i, n - 1); addBorder(0, i); addBorder(n - 1, i);
+  }
+  const mr = median(br), mg = median(bg), mb = median(bb);
+
+  const dist = new Float32Array(N);
+  let maxD = 1;
+  for (let p = 0; p < N; p++) {
+    const i = p * 4;
+    const d = Math.hypot(data[i] - mr, data[i + 1] - mg, data[i + 2] - mb);
+    dist[p] = d;
+    if (d > maxD) maxD = d;
+  }
+  const thr = Math.max(34, otsu(dist, maxD));
+  let mask = new Uint8Array(N);
+  for (let p = 0; p < N; p++) mask[p] = dist[p] > thr ? 1 : 0;
+
+  // one pass of 3x3 majority smoothing to drop speckle
+  const sm = new Uint8Array(N);
+  for (let y = 1; y < n - 1; y++) {
+    for (let x = 1; x < n - 1; x++) {
+      let c = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) c += mask[(y + dy) * n + x + dx];
+      sm[y * n + x] = c >= 5 ? 1 : 0;
+    }
+  }
+  mask = sm;
+
+  const { comps } = label(mask, n);
+  const minArea = 0.03 * N;
+  const mid = n / 2;
+  let main = null;
+  let bestScore = 0;
+  for (const c of comps) {
+    if (c.area < minArea) continue;
+    let sx = 0, sy = 0;
+    for (const p of c.px) { sx += p % n; sy += (p / n) | 0; }
+    const d = Math.hypot(sx / c.area - mid, sy / c.area - mid) / (n * 0.71);
+    const score = c.area * (1 - 0.8 * d);
+    if (score > bestScore) { bestScore = score; main = c; }
+  }
+  if (!main || main.area > 0.8 * N) return null;
+
+  // moments -> principal axis
+  let cx = 0, cy = 0;
+  for (const p of main.px) { cx += p % n; cy += (p / n) | 0; }
+  cx /= main.area; cy /= main.area;
+  let xx = 0, yy = 0, xy = 0;
+  for (const p of main.px) {
+    const dx = (p % n) - cx;
+    const dy = ((p / n) | 0) - cy;
+    xx += dx * dx; yy += dy * dy; xy += dx * dy;
+  }
+  xx /= main.area; yy /= main.area; xy /= main.area;
+  const tr = xx + yy;
+  const det = xx * yy - xy * xy;
+  const disc = Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
+  const l1 = tr / 2 + disc;
+  const l2 = Math.max(1e-6, tr / 2 - disc);
+  let A = l1 / l2 < 1.15 ? 0 : 0.5 * Math.atan2(2 * xy, xx - yy);
+  if (Math.abs(A) < 0.12) A = 0;
+  if (Math.abs(Math.abs(A) - Math.PI / 2) < 0.12) A = A > 0 ? Math.PI / 2 : -Math.PI / 2;
+  const project = (ang) => {
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+    const pts = new Float32Array(main.px.length * 2);
+    let k = 0;
+    for (const p of main.px) {
+      const dx = (p % n) - cx;
+      const dy = ((p / n) | 0) - cy;
+      const u = dx * ca + dy * sa;
+      const v = -dx * sa + dy * ca;
+      pts[k++] = u;
+      pts[k++] = v;
+      if (u < u0) u0 = u;
+      if (u > u1) u1 = u;
+      if (v < v0) v0 = v;
+      if (v > v1) v1 = v;
+    }
+    return { ang, ca, sa, u0, u1, v0, v1, pts, area: (u1 - u0 + 1) * (v1 - v0 + 1) };
+  };
+  // prefer an axis-aligned frame when it fits about as tightly as the principal one
+  let fit = project(A);
+  if (A !== 0) {
+    const flat = project(0);
+    if (flat.area <= fit.area * 1.1) fit = flat;
+  }
+  A = fit.ang;
+  const cA = fit.ca, sA = fit.sa;
+  const uMin = fit.u0, uMax = fit.u1, vMin = fit.v0, vMax = fit.v1;
+  const uv = fit.pts;
+  const bw = uMax - uMin + 1;
+  const bh = vMax - vMin + 1;
+  const cu = (uMin + uMax) / 2;
+  const cv = (vMin + vMax) / 2;
+  const toWorld = (u, v) => ({ x: cx + u * cA - v * sA, y: cy + u * sA + v * cA });
+  const centre = toWorld(cu, cv);
+
+  // corner occupancy (0..1) in the oriented box, plus end widths for taper
+  const corner = [0, 0, 0, 0]; // -u-v, +u-v, +u+v, -u+v
+  const bins = [0, 0, 0, 0];
+  for (let i = 0; i < uv.length; i += 2) {
+    const fu = (uv[i] - uMin) / bw;
+    const fv = (uv[i + 1] - vMin) / bh;
+    const left = fu < 0.25, right = fu > 0.75, top = fv < 0.25, bot = fv > 0.75;
+    if (left && top) corner[0]++;
+    if (right && top) corner[1]++;
+    if (right && bot) corner[2]++;
+    if (left && bot) corner[3]++;
+    bins[Math.min(3, Math.floor(fu * 4))]++;
+  }
+  const cArea = 0.0625 * bw * bh;
+  const cf = corner.map((c) => Math.min(1, c / cArea));
+  const avgCorner = (cf[0] + cf[1] + cf[2] + cf[3]) / 4;
+  const taper = bins[3] ? bins[0] / bins[3] : 1;
+  const dec = bins[0] > bins[1] * 1.08 && bins[1] > bins[2] * 1.08 && bins[2] > bins[3] * 1.08;
+  const inc = bins[3] > bins[2] * 1.08 && bins[2] > bins[1] * 1.08 && bins[1] > bins[0] * 1.08;
+  const aspect = bw / bh;
+
+  let kind;
+  let apex;
+  if (avgCorner >= 0.72) kind = 'box';
+  else if ((dec || inc) && (taper > 1.6 || taper < 0.62) && aspect >= 0.9) {
+    kind = 'cone';
+    apex = taper > 1 ? 1 : -1; // narrow end is the apex
+  } else if (avgCorner < 0.45) kind = aspect < 1.25 && aspect > 0.8 ? 'sphere' : 'cylinder';
+  else kind = aspect >= 1.25 || aspect <= 0.8 ? 'cylinder' : 'box';
+
+  const forms = [{
+    op: 'add', kind, cx: centre.x / n, cy: centre.y / n, w: bw / n, h: bh / n, angle: A, ...(apex ? { apex } : {}),
+  }];
+
+  // subtractive: one empty corner on an otherwise solid box -> notch
+  if (kind === 'box') {
+    const empty = cf.findIndex((v) => v < 0.3);
+    if (empty !== -1) {
+      const others = cf.filter((_, i) => i !== empty);
+      if (others.every((v) => v > 0.7)) {
+        const su = empty === 1 || empty === 2 ? 1 : -1;
+        const sv = empty >= 2 ? 1 : -1;
+        const nc = toWorld(cu + su * (bw / 2 - bw * 0.19), cv + sv * (bh / 2 - bh * 0.19));
+        forms.push({ op: 'sub', kind: 'box', cx: nc.x / n, cy: nc.y / n, w: (bw * 0.38) / n, h: (bh * 0.38) / n, angle: A });
+      }
+    }
+  }
+
+  // subtractive: enclosed holes (background not connected to the border)
+  const bgMask = new Uint8Array(N);
+  for (let p = 0; p < N; p++) bgMask[p] = mask[p] ? 0 : 1;
+  const bgLab = label(bgMask, n);
+  const mainBox = aabb(main.px, n);
+  const holes = bgLab.comps
+    .filter((c) => !c.touches && c.area >= 0.012 * N)
+    .filter((c) => {
+      const b = aabb(c.px, n);
+      return b.x0 >= mainBox.x0 && b.x1 <= mainBox.x1 && b.y0 >= mainBox.y0 && b.y1 <= mainBox.y1;
+    })
+    .sort((a, b) => b.area - a.area)
+    .slice(0, 2);
+  for (const h of holes) forms.push(simpleForm('sub', h.px, n));
+  // a body with a hole through it (mug, ring, handle) reads as a cylinder, not a cone
+  if (holes.length && forms[0].kind === 'cone') {
+    forms[0].kind = 'cylinder';
+    delete forms[0].apex;
+  }
+
+  // additive: separate blobs (handles, attachments, a second object)
+  const extras = comps
+    .filter((c) => c.id !== main.id && c.area >= 0.02 * N)
+    .sort((a, b) => b.area - a.area)
+    .slice(0, 2);
+  for (const e of extras) forms.push(simpleForm('add', e.px, n));
+
+  return { forms: forms.slice(0, MAX_FORMS), source: 'live' };
+}
+
+/* ------------------------------------------------------------------ */
+/* live observation + per-panel snapshots                              */
+/* ------------------------------------------------------------------ */
+
+let work = null;
+let latest = null;
+let lastT = 0;
+const cache = new Map();
+
+const FALLBACK = {
+  forms: [{ op: 'add', kind: 'box', cx: 0.5, cy: 0.5, w: 0.55, h: 0.55, angle: 0 }],
+  source: 'fallback',
+};
+
+/** Called with the 224px capture canvas on every embed; throttled. */
+export function observe(src) {
+  if (!hasDom) return;
+  const now = performance.now();
+  if (now - lastT < 160) return;
+  lastT = now;
+  try {
+    if (!work) {
+      work = document.createElement('canvas');
+      work.width = W;
+      work.height = W;
+    }
+    const ctx = work.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, W, W);
+    latest = extractFromRGBA(ctx.getImageData(0, 0, W, W).data, W);
+  } catch (e) {
+    latest = null;
+  }
+}
+
+/**
+ * Forms for one panel. The first (live) build snapshots the newest frame
+ * analysis; later rebuilds (thumbnails, exports) reuse that snapshot.
+ */
+export function resolveForms(input) {
+  const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
+  const live = input.t && Date.now() - input.t < 1500;
+  if (live) {
+    cache.set(key, latest || FALLBACK);
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
+    return latest || FALLBACK;
+  }
+  return cache.get(key) || FALLBACK;
+}
+
+/** Subject box refit to the additive forms so the motif follows the object. */
+export function fitBox(sheet, subject) {
+  if (!sheet || sheet.source === 'fallback') return subject;
+  const s = Math.min(subject.w, subject.h);
+  const ox = subject.x + (subject.w - s) / 2;
+  const oy = subject.y + (subject.h - s) / 2;
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (const f of sheet.forms) {
+    if (f.op !== 'add') continue;
+    const hx = (Math.abs(Math.cos(f.angle)) * f.w + Math.abs(Math.sin(f.angle)) * f.h) / 2;
+    const hy = (Math.abs(Math.sin(f.angle)) * f.w + Math.abs(Math.cos(f.angle)) * f.h) / 2;
+    x0 = Math.min(x0, f.cx - hx); x1 = Math.max(x1, f.cx + hx);
+    y0 = Math.min(y0, f.cy - hy); y1 = Math.max(y1, f.cy + hy);
+  }
+  if (x1 <= x0 || y1 <= y0) return subject;
+  let w = (x1 - x0) * s * 1.12;
+  let h = (y1 - y0) * s * 1.12;
+  const mx = ox + ((x0 + x1) / 2) * s;
+  const my = oy + ((y0 + y1) / 2) * s;
+  w = Math.max(w, subject.w * 0.45);
+  h = Math.max(h, subject.h * 0.45);
+  if (w / h > 1.8) h = w / 1.8;
+  if (w / h < 0.55) w = h * 0.55;
+  w = Math.min(w, subject.w * 1.05);
+  h = Math.min(h, subject.h * 1.05);
+  return { x: mx - w / 2, y: my - h / 2, w, h };
+}
+
+export function constructionOn() {
+  try {
+    return typeof localStorage === 'undefined' || localStorage.getItem('cc.construction') !== 'off';
+  } catch (e) {
+    return true;
+  }
+}
