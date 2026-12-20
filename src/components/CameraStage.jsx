@@ -1,5 +1,6 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { HandButton, InkFrame, InkDashed, useSize } from './hand.jsx';
+import { listCameras, currentTrackInfo, isBackFacing, preferDevice, preferFacing } from '../lib/cameraPrefs.js';
 
 /** Hand-drawn viewfinder corner ticks. */
 function Viewfinder() {
@@ -31,7 +32,42 @@ export default function CameraStage({
 }) {
   const ref = useRef(null);
   const fileRef = useRef(null);
+  const flippedRef = useRef(false);
   const { w, h } = useSize(ref);
+  const [camCount, setCamCount] = useState(0);
+  const [camLabel, setCamLabel] = useState('');
+
+  // once the camera is live: count the lenses, and after a flip match the mirror to the new camera
+  useEffect(() => {
+    if (cameraState !== 'live') return undefined;
+    let alive = true;
+    listCameras().then((list) => alive && setCamCount(list.length));
+    const info = currentTrackInfo(videoRef.current);
+    setCamLabel(info && info.label ? info.label : '');
+    if (flippedRef.current) {
+      flippedRef.current = false;
+      const wantMirror = !isBackFacing(info);
+      if (!!mirrored !== wantMirror) onToggleMirror();
+    }
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraState]);
+
+  const flipCamera = async () => {
+    const list = await listCameras();
+    const info = currentTrackInfo(videoRef.current);
+    if (list.length > 1) {
+      const at = Math.max(0, list.findIndex((d) => d.deviceId === (info && info.deviceId)));
+      preferDevice(list[(at + 1) % list.length].deviceId);
+    } else {
+      preferFacing(isBackFacing(info) ? 'user' : 'environment');
+    }
+    flippedRef.current = true;
+    onStop();
+    setTimeout(onStart, 250);
+  };
 
   const dropHandlers = {
     onDragOver: (e) => e.preventDefault(),
@@ -118,6 +154,11 @@ export default function CameraStage({
               Start camera
             </HandButton>
           )}
+          {cameraState === 'live' && source === 'camera' && (
+            <HandButton size="sm" onClick={flipCamera}>
+              {camCount > 2 ? `Flip camera (${camCount})` : 'Flip camera'}
+            </HandButton>
+          )}
           <HandButton size="sm" onClick={() => fileRef.current?.click()}>
             {stillSrc ? 'Swap image' : 'Drop / choose image'}
           </HandButton>
@@ -130,6 +171,9 @@ export default function CameraStage({
             {mirrored ? 'un-mirror' : 'mirror'}
           </button>
         </div>
+        {cameraState === 'live' && source === 'camera' && camLabel && (
+          <p className="mt-1 truncate font-letter text-[13px] text-ink45">{camLabel}</p>
+        )}
 
         <input
           ref={fileRef}
