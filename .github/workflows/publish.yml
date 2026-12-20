@@ -1,0 +1,58 @@
+name: Build and publish to main
+
+# Manual only: open the Actions tab, pick this workflow, click "Run workflow".
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source branch
+        uses: actions/checkout@v4
+        with:
+          ref: source
+          path: src-branch
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install and build
+        working-directory: src-branch
+        run: |
+          npm install
+          npm run build
+
+      - name: Check out main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: live
+
+      - name: Replace site files
+        run: |
+          rm -rf live/assets
+          cp -R src-branch/dist/. live/
+          touch live/.nojekyll
+
+      - name: Commit and push to main
+        working-directory: live
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish"
+            exit 0
+          fi
+          git commit -m "Build from source ${GITHUB_SHA::7}"
+          git push origin main
