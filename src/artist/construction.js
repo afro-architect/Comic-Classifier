@@ -8,9 +8,11 @@
  * volumes (overshooting corner lines, centre axes, cross-section ellipses);
  * subtractive forms are drawn fainter with a cut-away hatch and a cross.
  * Kinds: box, rounded box, capsule, cylinder, sphere, torus, cone, frustum.
+ * When the forms carry a depth (z, larger = nearer) they are drawn far to
+ * near, and each nearer form hides the construction lines behind it.
  */
 
-import { P, line, loop, hatch } from './ink.js';
+import { P, line, loop, hatch, pathData, PAPER } from './ink.js';
 import { constructionOn } from '../ml/forms.js';
 
 function ellipsePts(cx, cy, rx, ry, tf, n = 28) {
@@ -30,7 +32,13 @@ export function drawConstruction(sheet, rng, box) {
   const oy = box.y + (box.h - s) / 2;
   const fallback = sheet.source === 'fallback';
 
-  for (const f of sheet.forms) {
+  const adds = sheet.forms.filter((f) => f.op === 'add');
+  const cuts = sheet.forms.filter((f) => f.op === 'sub');
+  const layered = adds.length > 1 && adds.every((f) => typeof f.z === 'number');
+  const ordered = layered ? [...adds].sort((a, b) => a.z - b.z).concat(cuts) : sheet.forms;
+  let drawnAdds = 0;
+
+  for (const f of ordered) {
     const sub = f.op === 'sub';
     const op = (fallback ? 0.22 : 0.4) * (sub ? 0.75 : 1);
     const base = { width: sub ? 0.8 : 0.95, rng, wob: 0.3, taperIn: 0.12, taperOut: 0.12, step: 5, opacity: op };
@@ -61,6 +69,22 @@ export function drawConstruction(sheet, rng, box) {
         seg(P(a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0), P(a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1), { taperIn: 0.05, taperOut: 0.05, ...o });
       }
     };
+
+    // a nearer form hides the construction lines of the forms drawn before it
+    if (layered && !sub) {
+      if (drawnAdds > 0) {
+        let outline;
+        if (f.kind === 'sphere' || f.kind === 'torus') outline = ellipsePts(0, 0, w / 2, h / 2, tf, 24);
+        else if (f.kind === 'cone' || f.kind === 'frustum') {
+          const a = w / 2;
+          const hw0 = (f.hw0 ?? f.h / 2) * s;
+          const hw1 = (f.hw1 ?? f.h / 2) * s;
+          outline = [tf(-a, -hw0), tf(a, -hw1), tf(a, hw1), tf(-a, hw0)];
+        } else outline = [tf(-w / 2, -h / 2), tf(w / 2, -h / 2), tf(w / 2, h / 2), tf(-w / 2, h / 2)];
+        out.push({ d: pathData(outline, true), fill: PAPER, opacity: 0.9 });
+      }
+      drawnAdds++;
+    }
 
     // cut-away hatch for subtractive volumes
     if (sub) {
