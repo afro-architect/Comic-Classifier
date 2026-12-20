@@ -91,7 +91,7 @@ export function AnalysisStrip({ panelIndex = null }) {
   const now = Date.now();
   const secs = Math.max(0, (now - a.since) / 1000);
   const offline = !a.lastObs || now - a.lastObs > 3000;
-  const justDrawn = drawnAt.current && now - drawnAt.current < 12000;
+  const justDrawn = drawnAt.current && now - drawnAt.current < 10000 && !offline && a.stage !== 'idle' && a.stage !== 'paused';
 
   let text;
   let sub = null;
@@ -110,7 +110,8 @@ export function AnalysisStrip({ panelIndex = null }) {
     pulse = true;
   } else if (justDrawn) {
     text = `Drawn. Panel ${panelIndex + 1} is in your strip`;
-    sub = 'To add another panel, show me a different object or turn this one to a new angle.';
+    const left = Math.max(1, Math.ceil(10 - (now - drawnAt.current) / 1000));
+    sub = `Next panel in ${left}s. Show me a different object or a new angle to draw one right away.`;
     color = '#3f6a22';
   } else if (a.stage === 'ready') {
     text = 'Studied. The drawing is ready';

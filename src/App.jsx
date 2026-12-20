@@ -17,6 +17,9 @@ import { exportStripPNG, exportComicPDF } from './lib/exporters.js';
 import { idbGet, idbSet, lsGet, lsSet, serialiseClasses, deserialiseClasses } from './lib/storage.js';
 import { llmCaption, llmPanelImage, loadImage } from './lib/llm.js';
 
+/** How long before the same object may be drawn again (the strip counts this down). */
+const REPEAT_MS = 10000;
+
 const CAPTURE = 224;
 const MIN_SAMPLES = 5;
 const PREDICT_INTERVAL = 200; // 5 predictions / second
@@ -106,6 +109,7 @@ export default function App() {
   const loop = useRef({});
   const stable = useRef({ label: null, since: 0 });
   const lastAppended = useRef(null);
+  const lastAppendedAt = useRef(0);
   const panelCounter = useRef(0);
   const historyRef = useRef([]);
 
@@ -441,9 +445,10 @@ export default function App() {
           if (
             top.score >= L.settings.threshold &&
             heldFor >= L.settings.debounce &&
-            lastAppended.current !== top.id
+            (lastAppended.current !== top.id || now - lastAppendedAt.current >= REPEAT_MS)
           ) {
             lastAppended.current = top.id;
+            lastAppendedAt.current = now;
             L.appendPanel(top.label || 'unnamed', top.score, ranked.map(({ label, score }) => ({ label, score })));
           }
         } catch (e) {
