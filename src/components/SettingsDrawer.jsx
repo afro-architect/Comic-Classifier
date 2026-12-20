@@ -3,6 +3,9 @@ import { HandButton, HandInput, HandSlider, HandToggle, InkFrame, useSize, InkX 
 import { constructionOn, setConstructionOn, detailPx, setDetailPx } from '../ml/forms.js';
 import { unknownEnabled, setUnknownEnabled } from '../ml/unknown.js';
 import { segmentEnabled, setSegmentEnabled, segmentStatus } from '../ml/segment.js';
+import { depthEnabled, setDepthEnabled, depthStatus } from '../ml/depth.js';
+
+const STATE_TEXT = { idle: 'not loaded yet', loading: 'downloading the model…', ready: 'ready', failed: 'could not load, using the plain method' };
 
 export default function SettingsDrawer({ open, onClose, settings, setSettings, onReink, reinkState, hasPanels }) {
   const ref = useRef(null);
@@ -12,6 +15,7 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const [flagUnsure, setFlagUnsure] = useState(() => unknownEnabled());
   const [detail, setDetail] = useState(() => detailPx());
   const [cutout, setCutout] = useState(() => segmentEnabled());
+  const [depth, setDepth] = useState(() => depthEnabled());
 
   useEffect(() => {
     if (!open) return undefined;
@@ -43,7 +47,10 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
     setSegmentEnabled(v);
   };
 
-  const cutoutState = { idle: 'not loaded yet', loading: 'downloading the model…', ready: 'ready', failed: 'could not load, using the plain mask' }[segmentStatus()];
+  const setAiDepth = (v) => {
+    setDepth(v);
+    setDepthEnabled(v);
+  };
 
   if (!open) return null;
   return (
@@ -171,7 +178,14 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
                 checked={cutout}
                 onChange={setAiCutout}
                 label="AI cutout for outlines"
-                hint={`Separates the object in the middle of the frame from its background and your hand. Downloads about 30 MB the first time, then works offline. Status: ${cutoutState}. Applies to new panels.`}
+                hint={`Separates the object in the middle of the frame from its background and your hand. Downloads about 30 MB the first time, then works offline. Status: ${STATE_TEXT[segmentStatus()]}. Applies to new panels.`}
+              />
+              <HandToggle
+                seed="depth"
+                checked={depth}
+                onChange={setAiDepth}
+                label="AI depth for shading"
+                hint={`Estimates how near each part of the object is, so the shading follows its real shape. Downloads roughly 30 to 100 MB the first time, then works offline; faster on phones and laptops with WebGPU. Status: ${STATE_TEXT[depthStatus()]}. Applies to new panels.`}
               />
               <HandSlider
                 label="Camera detail"

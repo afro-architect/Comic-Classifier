@@ -4,13 +4,19 @@
  * buildVolume(rgba, n, sheet) -> vol
  *
  * The "seen" mask from forms.js is inflated into a height field (one height
- * per pixel column, so a 2.5D relief rather than a true voxel volume): flat-topped
- * for boxes, domed for spheres, and so on. The field is lit from the upper left,
- * then blended with the object's own tones to give a shade map. Marching
- * squares traces the silhouette (and any holes) at sub-pixel precision, from
- * the AI cutout when there is one and from colour contrast otherwise, plus
- * interior edges at three brightness levels.
+ * per pixel column, so a 2.5D relief rather than a true voxel volume). Each
+ * fitted additive primitive supplies its own profile (round about the axis for
+ * cylinders and capsules, tapered for frustums, flat-topped for boxes, domed
+ * for ellipsoids) and the relief is their union (the maximum). When an AI depth
+ * estimate lines up with the object it is blended in, replacing guesswork with
+ * a measured relief. The field is lit from the upper left, then blended with
+ * the object's own tones to give a shade map. Marching squares traces the
+ * silhouette (and any holes) at sub-pixel precision, from the AI cutout when
+ * there is one and from colour contrast otherwise, plus interior edges at
+ * three brightness levels.
  */
+
+import { formHeightAt } from './fit.js';
 
 const LIGHT = (() => {
   const l = [-0.45, -0.5, 0.74];
@@ -219,29 +225,9 @@ function distanceInside(seen, n) {
   return d;
 }
 
-function kindAt(forms, nx, ny) {
-  for (const f of forms) {
-    if (f.op !== 'add') continue;
-    const ca = Math.cos(-f.angle);
-    const sa = Math.sin(-f.angle);
-    const dx = nx - f.cx;
-    const dy = ny - f.cy;
-    const u = dx * ca - dy * sa;
-    const v = dx * sa + dy * ca;
-    if (f.kind === 'sphere') {
-      if ((u / (f.w / 2)) ** 2 + (v / (f.h / 2)) ** 2 <= 1.05) return 'sphere';
-    } else if (Math.abs(u) <= f.w / 2 * 1.02 && Math.abs(v) <= f.h / 2 * 1.02) return f.kind;
-  }
-  return 'sphere';
-}
-
-function profile(kind, d, dmax) {
+// generic dome used when a primitive has no profile of its own, and for pixels no primitive covers
+function profile(d, dmax) {
   const t = Math.min(1, d / dmax);
-  if (kind === 'box') return Math.min(1, d / (0.14 * dmax + 1));
-  if (kind === 'cylinder') {
-    const u = Math.min(1, d / (0.85 * dmax));
-    return Math.sqrt(Math.max(0, 1 - (1 - u) * (1 - u)));
-  }
   return Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
 }
 
@@ -259,13 +245,25 @@ export function buildVolume(data, n, sheet) {
   for (let p = 0; p < N; p++) if (d[p] > dmax) dmax = d[p];
   if (dmax < 2) return null;
 
+  // relief: union of the fitted primitives' own profiles, blended with measured depth when available
+  const adds = (sheet.forms || []).filter((f) => f.op === 'add');
   const H = new Float32Array(N);
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const p = y * n + x;
       if (!seen[p]) continue;
-      const kind = kindAt(sheet.forms, (x + 0.5) / n, (y + 0.5) / n);
-      H[p] = dmax * RELIEF * profile(kind, d[p], dmax);
+      let best = -1;
+      for (const f of adds) {
+        const hh = formHeightAt(f, x, y, n);
+        if (hh === -1) continue;
+        const val = hh === -2 ? RELIEF * dmax * profile(d[p], dmax) : hh * RELIEF * (Math.min(f.w, f.h) / 2) * n;
+        if (val > best) best = val;
+      }
+      if (best < 0) best = 0.9 * RELIEF * dmax * profile(d[p], dmax);
+      // ease the relief to zero at the silhouette so there is no vertical wall
+      best *= Math.min(1, 0.25 + d[p] / (0.12 * dmax + 1));
+      if (sheet.depth) best = 0.4 * best + 0.6 * sheet.depth[p] * RELIEF * dmax;
+      H[p] = best;
     }
   }
   const Hs = boxBlur(H, n, 1);

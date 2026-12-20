@@ -7,6 +7,7 @@
  * the same nib engine as the rest of the panel. Additive forms get full
  * volumes (overshooting corner lines, centre axes, cross-section ellipses);
  * subtractive forms are drawn fainter with a cut-away hatch and a cross.
+ * Kinds: box, rounded box, capsule, cylinder, sphere, torus, cone, frustum.
  */
 
 import { P, line, loop, hatch } from './ink.js';
@@ -63,7 +64,7 @@ export function drawConstruction(sheet, rng, box) {
 
     // cut-away hatch for subtractive volumes
     if (sub) {
-      const poly = f.kind === 'sphere'
+      const poly = f.kind === 'sphere' || f.kind === 'torus'
         ? ellipsePts(0, 0, w / 2, h / 2, tf, 20)
         : [tf(-w / 2, -h / 2), tf(w / 2, -h / 2), tf(w / 2, h / 2), tf(-w / 2, h / 2)];
       out.push(...hatch(poly, { value: 0.22, rng, angle: 0.75, spacing: 6.5, width: 0.6, opacity: 0.42, maxPasses: 1 }));
@@ -82,32 +83,53 @@ export function drawConstruction(sheet, rng, box) {
       over(F[1], B[1], 0.05);
       over(F[2], B[2], 0.05);
       dash(F[3], B[3]);
-    } else if (f.kind === 'sphere') {
+    } else if (f.kind === 'sphere' || f.kind === 'torus') {
       out.push(...loop(ellipsePts(0, 0, w / 2, h / 2, tf), { ...base, step: 6 }));
-      out.push(...loop(ellipsePts(0, 0, w / 2, h / 2 * 0.3, tf), { ...base, opacity: op * 0.8, step: 6 }));
-      out.push(...loop(ellipsePts(0, 0, w / 2 * 0.3, h / 2, tf), { ...base, opacity: op * 0.8, step: 6 }));
-    } else if (f.kind === 'cylinder' || f.kind === 'cone') {
-      // the axis runs along the longer side
+      if (f.kind === 'torus') {
+        // the hole of the ring, and the tube's centre line
+        out.push(...loop(ellipsePts(0, 0, (w / 2) * 0.42, (h / 2) * 0.42, tf), { ...base, step: 6 }));
+        out.push(...loop(ellipsePts(0, 0, (w / 2) * 0.71, (h / 2) * 0.71, tf), { ...base, opacity: op * 0.7, step: 6 }));
+      } else {
+        out.push(...loop(ellipsePts(0, 0, w / 2, (h / 2) * 0.3, tf), { ...base, opacity: op * 0.8, step: 6 }));
+        out.push(...loop(ellipsePts(0, 0, (w / 2) * 0.3, h / 2, tf), { ...base, opacity: op * 0.8, step: 6 }));
+      }
+    } else if (f.kind === 'cone' || f.kind === 'frustum') {
+      // the taper runs along the form's own u axis
+      const a = w / 2;
+      const hw0 = (f.hw0 ?? f.h / 2) * s;
+      const hw1 = (f.hw1 ?? f.h / 2) * s;
+      const c0 = Math.max(0.5, hw0 * 0.3);
+      const c1 = Math.max(0.5, hw1 * 0.3);
+      const pointed0 = hw0 < 1.5;
+      const pointed1 = hw1 < 1.5;
+      if (!pointed0) out.push(...loop(ellipsePts(-(a - c0), 0, c0, hw0, tf), { ...base, step: 6 }));
+      if (!pointed1) out.push(...loop(ellipsePts(a - c1, 0, c1, hw1, tf), { ...base, step: 6 }));
+      const p0 = pointed0 ? tf(-a, 0) : null;
+      const p1 = pointed1 ? tf(a, 0) : null;
+      for (const sgn of [-1, 1]) {
+        over(p0 || tf(-(a - c0), sgn * hw0), p1 || tf(a - c1, sgn * hw1), 0.05);
+        if (pointed0 || pointed1) break;
+      }
+      if (pointed0 || pointed1) {
+        const wide = pointed0 ? tf(a - c1, hw1) : tf(-(a - c0), hw0);
+        const wide2 = pointed0 ? tf(a - c1, -hw1) : tf(-(a - c0), -hw0);
+        const tip = pointed0 ? p0 : p1;
+        over(tip, wide, 0.05);
+        over(tip, wide2, 0.05);
+      }
+      dash(tf(-a * 1.12, 0), tf(a * 1.12, 0));
+    } else {
+      // cylinder, rounded box, capsule: the axis runs along the longer side
       const along = w >= h;
       const g = frame((f.angle || 0) + (along ? 0 : Math.PI / 2));
       const L = Math.max(w, h);
       const R = Math.min(w, h) / 2;
       const cap = R * 0.3;
-      if (f.kind === 'cylinder') {
-        const a = L / 2 - cap;
-        out.push(...loop(ellipsePts(-a, 0, cap, R, g), { ...base, step: 6 }));
-        out.push(...loop(ellipsePts(a, 0, cap, R, g), { ...base, step: 6 }));
-        over(g(-a, -R), g(a, -R), 0.06);
-        over(g(-a, R), g(a, R), 0.06);
-      } else {
-        const sgn = along ? (f.apex || 1) : 1;
-        const tip = g(sgn * L / 2, 0);
-        const bu = -sgn * (L / 2 - cap);
-        out.push(...loop(ellipsePts(bu, 0, cap, R, g), { ...base, step: 6 }));
-        over(tip, g(bu, -R), 0.05);
-        over(tip, g(bu, R), 0.05);
-      }
-      // centre axis
+      const a = L / 2 - cap;
+      out.push(...loop(ellipsePts(-a, 0, cap, R, g), { ...base, step: 6 }));
+      out.push(...loop(ellipsePts(a, 0, cap, R, g), { ...base, step: 6 }));
+      over(g(-a, -R), g(a, -R), 0.06);
+      over(g(-a, R), g(a, R), 0.06);
       dash(g(-L / 2 * 1.12, 0), g(L / 2 * 1.12, 0));
     }
 
