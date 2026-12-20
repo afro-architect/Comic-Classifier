@@ -321,6 +321,11 @@ export function extractFromRGBA(data, n = W, softIn = null) {
   }
   const mr = median(br), mg = median(bg), mb = median(bb);
   const bgLen = Math.hypot(mr, mg, mb);
+  // how noisy the background itself is: a quiet wall lets faint objects (a white mug on
+  // white, dark skin on a dark surface) through; a noisy one keeps the old floor of 34
+  let devSum = 0;
+  for (let i = 0; i < br.length; i++) devSum += Math.hypot(br[i] - mr, bg[i] - mg, bb[i] - mb);
+  const floor = Math.min(34, Math.max(14, 4 * (devSum / br.length)));
 
   // two distance maps: raw colour distance (keeps skin and dark objects honest) and a
   // shadow-aware one (a cast shadow is the background colour made darker, same hue)
@@ -346,7 +351,7 @@ export function extractFromRGBA(data, n = W, softIn = null) {
     if (ds > maxS) maxS = ds;
   }
   const maskOf = (dd, mx) => {
-    const thr = Math.max(34, otsu(dd, mx));
+    const thr = Math.max(floor, otsu(dd, mx));
     const m = new Uint8Array(N);
     for (let p = 0; p < N; p++) m[p] = dd[p] > thr ? 1 : 0;
     // one pass of 3x3 majority smoothing to drop speckle
@@ -362,6 +367,17 @@ export function extractFromRGBA(data, n = W, softIn = null) {
   };
   const classical = maskOf(dist, maxD); // raw: used for finger recovery and mug openings
   let mask = maskOf(distS, maxS); // shadow-aware: used when there is no AI cutout
+  {
+    // a white mug on a white wall is "the background, darker", exactly like a shadow. If the
+    // shadow-aware mask lost most of what the raw one found, trust the raw one.
+    let ar = 0;
+    let as = 0;
+    for (let p = 0; p < N; p++) {
+      ar += classical[p];
+      as += mask[p];
+    }
+    if (ar >= 0.03 * N && as < 0.3 * ar) mask = classical;
+  }
 
   // AI cutout: use it instead of the colour mask when it found a sensible object
   if (soft) {
@@ -575,6 +591,8 @@ let latest = null;
 let lastSrc = null;
 let lastHi = null;
 let lastExtract = 0;
+let lastProbe = 0;
+let probe = null; // { soft, t }: AI cutout of a frame the colour mask found nothing in
 let lastDepthFeed = 0;
 let objSince = 0;
 let lastObj = 0;
@@ -732,7 +750,24 @@ export function observe(src) {
     }
     const ctx = work.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(src, 0, 0, W, W);
-    latest = extractFromRGBA(ctx.getImageData(0, 0, W, W).data, W);
+    const px = ctx.getImageData(0, 0, W, W).data;
+    latest = extractFromRGBA(px, W);
+    // the colour mask finds nothing when the object is close to the background's colour
+    // (white mug on a white wall, dark skin on a dark surface); ask the AI cutout instead
+    if (!(latest && latest.source === 'live') && !recording && !prepBusy && segmentEnabled() && segmentStatus() === 'ready') {
+      if (now - lastProbe >= 2500) {
+        lastProbe = now;
+        const soft = segmentFrame(lastHi || src, W);
+        let a = 0;
+        if (soft) for (let i = 0; i < soft.length; i++) if (soft[i] > 0.5) a++;
+        const c = soft ? soft[((W / 2) | 0) * W + ((W / 2) | 0)] : 0;
+        probe = soft && c > 0.5 && a >= 0.03 * W * W && a <= 0.8 * W * W ? { soft, t: now } : null;
+      }
+      if (probe && now - probe.t < 4000) {
+        const alt = extractFromRGBA(px, W, probe.soft);
+        if (alt && alt.source === 'live') latest = alt;
+      }
+    }
 
     if (latest && latest.source === 'live') {
       if (!objSince) objSince = now;
