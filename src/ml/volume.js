@@ -5,9 +5,11 @@
  *
  * The "seen" mask from forms.js is inflated into a height field (a stack of
  * voxel columns): flat-topped for boxes, domed for spheres, and so on. The
- * field is lit from the upper left to give a shade map. Marching squares
- * traces the silhouette (and any holes) plus the strongest interior edges.
- * Everything is classical image analysis; no model, no network.
+ * field is lit from the upper left, then blended with the object's own tones
+ * to give a shade map. Marching squares traces the silhouette (and any holes)
+ * at sub-pixel precision from colour contrast, plus interior edges at three
+ * brightness levels. Everything is classical image analysis; no model, no
+ * network.
  */
 
 const LIGHT = (() => {
@@ -38,19 +40,18 @@ const CASES = {
 };
 
 /**
- * valueAt(x, y) -> 0/1 on a W x H grid whose outside is treated as 0.
+ * valueAt(x, y) -> number on a W x H grid whose outside is treated as 0.
+ * Cells are split at `level`, and edge vertices are interpolated.
  * keep(gx, gy) optionally filters segments by their midpoint.
  * Returns [{ pts: [{x, y}], closed }] in pixel units (pixel centres at +0.5).
  */
-export function marchingSquares(valueAt, W, H, keep) {
+export function marchingSquares(valueAt, W, H, keep, level = 0.5) {
   const adj = new Map();
   const pos = new Map();
   const edgeId = (kind, x, y) => (((y + 1) * (W + 3) + (x + 1)) * 2) + (kind === 'h' ? 0 : 1);
-  const edgeOf = (name, x, y) => {
-    if (name === 'T') return [edgeId('h', x, y), x + 0.5, y];
-    if (name === 'B') return [edgeId('h', x, y + 1), x + 0.5, y + 1];
-    if (name === 'L') return [edgeId('v', x, y), x, y + 0.5];
-    return [edgeId('v', x + 1, y), x + 1, y + 0.5];
+  const frac = (a, b) => {
+    const d = b - a;
+    return Math.abs(d) < 1e-6 ? 0.5 : Math.max(0, Math.min(1, (level - a) / d));
   };
   const link = (a, b) => {
     if (!adj.has(a)) adj.set(a, []);
@@ -60,22 +61,26 @@ export function marchingSquares(valueAt, W, H, keep) {
   };
   for (let y = -1; y < H; y++) {
     for (let x = -1; x < W; x++) {
-      const tl = valueAt(x, y) ? 8 : 0;
-      const tr = valueAt(x + 1, y) ? 4 : 0;
-      const br = valueAt(x + 1, y + 1) ? 2 : 0;
-      const bl = valueAt(x, y + 1) ? 1 : 0;
-      const idx = tl + tr + br + bl;
+      const vtl = valueAt(x, y);
+      const vtr = valueAt(x + 1, y);
+      const vbr = valueAt(x + 1, y + 1);
+      const vbl = valueAt(x, y + 1);
+      const idx = (vtl > level ? 8 : 0) + (vtr > level ? 4 : 0) + (vbr > level ? 2 : 0) + (vbl > level ? 1 : 0);
       const segs = CASES[idx];
       if (!segs) continue;
+      // vertex on each cell edge, interpolated; pixel (x, y) has its centre at (x + 0.5, y + 0.5)
+      const vert = {
+        T: [edgeId('h', x, y), x + 0.5 + frac(vtl, vtr), y + 0.5],
+        B: [edgeId('h', x, y + 1), x + 0.5 + frac(vbl, vbr), y + 1.5],
+        L: [edgeId('v', x, y), x + 0.5, y + 0.5 + frac(vtl, vbl)],
+        R: [edgeId('v', x + 1, y), x + 1.5, y + 0.5 + frac(vtr, vbr)],
+      };
       for (const [a, b] of segs) {
-        const [ia, ax, ay] = edgeOf(a, x, y);
-        const [ib, bx, by] = edgeOf(b, x, y);
-        // sample (x, y) is pixel (x, y): its centre sits at +0.5
-        const mx = (ax + bx) / 2 + 0.5;
-        const my = (ay + by) / 2 + 0.5;
-        if (keep && !keep(mx, my)) continue;
-        pos.set(ia, { x: ax + 0.5, y: ay + 0.5 });
-        pos.set(ib, { x: bx + 0.5, y: by + 0.5 });
+        const [ia, ax, ay] = vert[a];
+        const [ib, bx, by] = vert[b];
+        if (keep && !keep((ax + bx) / 2, (ay + by) / 2)) continue;
+        pos.set(ia, { x: ax, y: ay });
+        pos.set(ib, { x: bx, y: by });
         link(ia, ib);
       }
     }
@@ -104,6 +109,29 @@ export function marchingSquares(valueAt, W, H, keep) {
   for (const [id, nb] of adj) if (nb.length === 1 && !seen.has(id)) walk(id, false);
   for (const [id] of adj) if (!seen.has(id)) walk(id, true);
   return out;
+}
+
+/** Separable [1 2 1] blur, `passes` times (a cheap Gaussian). */
+function boxBlur(src, n, passes = 1) {
+  const a = Float32Array.from(src);
+  const b = new Float32Array(n * n);
+  for (let k = 0; k < passes; k++) {
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const l = a[y * n + Math.max(0, x - 1)];
+        const r = a[y * n + Math.min(n - 1, x + 1)];
+        b[y * n + x] = (l + 2 * a[y * n + x] + r) / 4;
+      }
+    }
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const u = b[Math.max(0, y - 1) * n + x];
+        const d = b[Math.min(n - 1, y + 1) * n + x];
+        a[y * n + x] = (u + 2 * b[y * n + x] + d) / 4;
+      }
+    }
+  }
+  return a;
 }
 
 /** Douglas-Peucker simplification (open or closed point lists). */
@@ -135,6 +163,12 @@ export function simplify(pts, eps = 0.7) {
     }
   }
   return pts.filter((_, i) => keep[i]);
+}
+
+function pathLength(pts) {
+  let s = 0;
+  for (let i = 1; i < pts.length; i++) s += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  return s;
 }
 
 function polyArea(pts) {
@@ -208,30 +242,6 @@ function profile(kind, d, dmax) {
   return Math.sqrt(Math.max(0, 1 - (1 - t) * (1 - t)));
 }
 
-function otsuLum(vals) {
-  if (vals.length < 20) return 128;
-  const BINS = 32;
-  const hist = new Float64Array(BINS);
-  for (const v of vals) hist[Math.min(BINS - 1, Math.floor((v / 256) * BINS))]++;
-  let sumAll = 0;
-  for (let i = 0; i < BINS; i++) sumAll += i * hist[i];
-  let wB = 0, sumB = 0, best = 0, bt = BINS / 2;
-  for (let t = 0; t < BINS; t++) {
-    wB += hist[t];
-    const wF = vals.length - wB;
-    if (!wB || !wF) continue;
-    sumB += t * hist[t];
-    const mB = sumB / wB;
-    const mF = (sumAll - sumB) / wF;
-    const b = wB * wF * (mB - mF) * (mB - mF);
-    if (b > best) {
-      best = b;
-      bt = t;
-    }
-  }
-  return ((bt + 1) / BINS) * 256;
-}
-
 /* ------------------------------------------------------------------ */
 /* main entry                                                          */
 /* ------------------------------------------------------------------ */
@@ -255,10 +265,23 @@ export function buildVolume(data, n, sheet) {
       H[p] = dmax * profile(kind, d[p], dmax);
     }
   }
+  const Hs = boxBlur(H, n, 1);
 
-  // lit shade map from the height gradient
+  // luminance, blurred: drives both the real tones and the interior edges
+  const lum = new Float32Array(N);
+  for (let p = 0; p < N; p++) lum[p] = 0.299 * data[p * 4] + 0.587 * data[p * 4 + 1] + 0.114 * data[p * 4 + 2];
+  const sm = boxBlur(lum, n, 2);
+  const margin = Math.max(3, n * 0.03);
+  const inside = [];
+  for (let p = 0; p < N; p++) if (seen[p] && d[p] > margin) inside.push(sm[p]);
+  inside.sort((a, b) => a - b);
+  const q = (f) => (inside.length ? inside[Math.min(inside.length - 1, Math.floor(inside.length * f))] : 128);
+  const lo = q(0.05);
+  const hi = Math.max(lo + 12, q(0.95));
+
+  // shade = lit geometry blended with the object's own tones (dark parts hatch, light parts stay clean)
   const shade = new Float32Array(N).fill(1);
-  const at = (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : H[y * n + x]);
+  const at = (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : Hs[y * n + x]);
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const p = y * n + x;
@@ -267,43 +290,71 @@ export function buildVolume(data, n, sheet) {
       const gy = (at(x, y + 1) - at(x, y - 1)) / 2;
       const m = Math.hypot(gx, gy, 1);
       const dot = (-gx * LIGHT[0] + -gy * LIGHT[1] + LIGHT[2]) / m;
-      shade[p] = Math.max(0, Math.min(1, 0.16 + 0.84 * Math.max(0, dot)));
+      const geom = Math.max(0, Math.min(1, 0.16 + 0.84 * Math.max(0, dot)));
+      const tone = Math.max(0, Math.min(1, (sm[p] - lo) / (hi - lo)));
+      shade[p] = 0.55 * geom + 0.45 * tone;
     }
   }
 
-  // silhouette + holes
-  const outlines = marchingSquares((x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : seen[y * n + x]), n, n)
-    .filter((l) => l.pts.length >= 6)
-    .map((l) => ({ pts: simplify(l.pts, 0.7), closed: l.closed, area: polyArea(l.pts) }))
-    .sort((a, b) => b.area - a.area);
-
-  // strongest interior edge: iso-line of luminance, kept only well inside the shape
-  const lum = new Float32Array(N);
-  for (let p = 0; p < N; p++) lum[p] = 0.299 * data[p * 4] + 0.587 * data[p * 4 + 1] + 0.114 * data[p * 4 + 2];
-  const sm = new Float32Array(N);
-  for (let y = 1; y < n - 1; y++) {
-    for (let x = 1; x < n - 1; x++) {
-      let s = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += lum[(y + dy) * n + x + dx];
-      sm[y * n + x] = s / 9;
+  // silhouette + holes: the iso-line of colour-distance-from-background at half the
+  // object's contrast. Camera edges are anti-aliased, so this lands between pixels
+  // instead of tracing the staircase of the binary mask.
+  const med = (arr) => {
+    const a = Array.from(arr).sort((x, y) => x - y);
+    return a[a.length >> 1];
+  };
+  const br = [], bg = [], bb = [];
+  for (let i = 0; i < n; i++) {
+    for (const p of [i, (n - 1) * n + i, i * n, i * n + n - 1]) {
+      br.push(data[p * 4]);
+      bg.push(data[p * 4 + 1]);
+      bb.push(data[p * 4 + 2]);
     }
   }
-  const inside = [];
-  for (let p = 0; p < N; p++) if (seen[p] && d[p] > 3) inside.push(sm[p]);
-  const thr = otsuLum(inside);
-  const inner = marchingSquares(
-    (x, y) => (x < 1 || y < 1 || x >= n - 1 || y >= n - 1 ? 0 : sm[y * n + x] > thr ? 1 : 0),
+  const mr = med(br), mg = med(bg), mb = med(bb);
+  const dc = new Float32Array(N);
+  for (let p = 0; p < N; p++) dc[p] = Math.hypot(data[p * 4] - mr, data[p * 4 + 1] - mg, data[p * 4 + 2] - mb);
+  const dcs = boxBlur(dc, n, 1);
+  const gate = boxBlur(seen, n, 2);
+  const core = [];
+  for (let p = 0; p < N; p++) if (seen[p] && d[p] > margin) core.push(dcs[p]);
+  core.sort((a, b) => a - b);
+  const contrast = core.length ? core[core.length >> 1] : 60;
+  const edgeLevel = Math.max(14, contrast * 0.5);
+  const outlines = marchingSquares(
+    (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : gate[y * n + x] > 0.02 ? dcs[y * n + x] : 0),
     n,
     n,
-    (gx, gy) => {
-      const ix = Math.floor(gx);
-      const iy = Math.floor(gy);
-      return ix >= 0 && iy >= 0 && ix < n && iy < n && seen[iy * n + ix] && d[iy * n + ix] >= 3;
-    }
+    null,
+    edgeLevel
   )
     .filter((l) => l.pts.length >= 6)
-    .map((l) => ({ pts: simplify(l.pts, 0.9), closed: l.closed }))
-    .slice(0, 6);
+    .map((l) => ({ pts: simplify(l.pts, 0.3), closed: l.closed, area: polyArea(l.pts) }))
+    .sort((a, b) => b.area - a.area);
+
+  // interior edges: iso-lines of luminance at three levels, kept only well inside the shape
+  const keepInside = (gx, gy) => {
+    const ix = Math.floor(gx);
+    const iy = Math.floor(gy);
+    return ix >= 0 && iy >= 0 && ix < n && iy < n && seen[iy * n + ix] && d[iy * n + ix] >= margin;
+  };
+  const inner = [];
+  for (const f of [0.3, 0.5, 0.7]) {
+    const level = lo + (hi - lo) * f;
+    const lines = marchingSquares(
+      (x, y) => (x < 1 || y < 1 || x >= n - 1 || y >= n - 1 ? 0 : sm[y * n + x]),
+      n,
+      n,
+      keepInside,
+      level
+    );
+    for (const l of lines) {
+      const len = pathLength(l.pts);
+      if (len >= n * 0.12) inner.push({ pts: simplify(l.pts, 0.45), closed: l.closed, len });
+    }
+  }
+  inner.sort((a, b) => b.len - a.len);
+  inner.length = Math.min(inner.length, 10);
 
   let x0 = n, y0 = n, x1 = 0, y1 = 0;
   for (let y = 0; y < n; y++) {
