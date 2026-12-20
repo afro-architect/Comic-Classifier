@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { HandButton, HandInput, HandSlider, HandToggle, InkFrame, useSize, InkX } from './hand.jsx';
 import { constructionOn, setConstructionOn, detailPx, setDetailPx } from '../ml/forms.js';
 import { unknownEnabled, setUnknownEnabled } from '../ml/unknown.js';
+import { segmentEnabled, setSegmentEnabled, segmentStatus } from '../ml/segment.js';
 
 export default function SettingsDrawer({ open, onClose, settings, setSettings, onReink, reinkState, hasPanels }) {
   const ref = useRef(null);
@@ -10,6 +11,7 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const [construction, setConstruction] = useState(() => constructionOn());
   const [flagUnsure, setFlagUnsure] = useState(() => unknownEnabled());
   const [detail, setDetail] = useState(() => detailPx());
+  const [cutout, setCutout] = useState(() => segmentEnabled());
 
   useEffect(() => {
     if (!open) return undefined;
@@ -35,6 +37,13 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
     setDetail(v);
     setDetailPx(v);
   };
+
+  const setAiCutout = (v) => {
+    setCutout(v);
+    setSegmentEnabled(v);
+  };
+
+  const cutoutState = { idle: 'not loaded yet', loading: 'downloading the model…', ready: 'ready', failed: 'could not load, using the plain mask' }[segmentStatus()];
 
   if (!open) return null;
   return (
@@ -156,6 +165,13 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
                 onChange={setUnsureFlag}
                 label="Draw unfamiliar scenes as unsure"
                 hint="Flags empty frames, crowded rooms, and objects whose look or outline differs from your samples. Off = always name the nearest class."
+              />
+              <HandToggle
+                seed="cutout"
+                checked={cutout}
+                onChange={setAiCutout}
+                label="AI cutout for outlines"
+                hint={`Separates the object in the middle of the frame from its background and your hand. Downloads about 30 MB the first time, then works offline. Status: ${cutoutState}. Applies to new panels.`}
               />
               <HandSlider
                 label="Camera detail"

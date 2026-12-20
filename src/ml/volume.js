@@ -3,13 +3,13 @@
  *
  * buildVolume(rgba, n, sheet) -> vol
  *
- * The "seen" mask from forms.js is inflated into a height field (a stack of
- * voxel columns): flat-topped for boxes, domed for spheres, and so on. The
- * field is lit from the upper left, then blended with the object's own tones
- * to give a shade map. Marching squares traces the silhouette (and any holes)
- * at sub-pixel precision from colour contrast, plus interior edges at three
- * brightness levels. Everything is classical image analysis; no model, no
- * network.
+ * The "seen" mask from forms.js is inflated into a height field (one height
+ * per pixel column, so a 2.5D relief rather than a true voxel volume): flat-topped
+ * for boxes, domed for spheres, and so on. The field is lit from the upper left,
+ * then blended with the object's own tones to give a shade map. Marching
+ * squares traces the silhouette (and any holes) at sub-pixel precision, from
+ * the AI cutout when there is one and from colour contrast otherwise, plus
+ * interior edges at three brightness levels.
  */
 
 const LIGHT = (() => {
@@ -17,6 +17,9 @@ const LIGHT = (() => {
   const m = Math.hypot(...l);
   return l.map((v) => v / m);
 })();
+
+// how tall the relief is, as a share of the object's half-width (flatter = softer shadows)
+const RELIEF = 0.4;
 
 /* ------------------------------------------------------------------ */
 /* marching squares -> polylines                                       */
@@ -262,7 +265,7 @@ export function buildVolume(data, n, sheet) {
       const p = y * n + x;
       if (!seen[p]) continue;
       const kind = kindAt(sheet.forms, (x + 0.5) / n, (y + 0.5) / n);
-      H[p] = dmax * profile(kind, d[p], dmax);
+      H[p] = dmax * RELIEF * profile(kind, d[p], dmax);
     }
   }
   const Hs = boxBlur(H, n, 1);
@@ -290,46 +293,57 @@ export function buildVolume(data, n, sheet) {
       const gy = (at(x, y + 1) - at(x, y - 1)) / 2;
       const m = Math.hypot(gx, gy, 1);
       const dot = (-gx * LIGHT[0] + -gy * LIGHT[1] + LIGHT[2]) / m;
-      const geom = Math.max(0, Math.min(1, 0.16 + 0.84 * Math.max(0, dot)));
+      const geom = Math.max(0, Math.min(1, 0.3 + 0.7 * Math.max(0, dot)));
       const tone = Math.max(0, Math.min(1, (sm[p] - lo) / (hi - lo)));
       shade[p] = 0.55 * geom + 0.45 * tone;
     }
   }
 
-  // silhouette + holes: the iso-line of colour-distance-from-background at half the
-  // object's contrast. Camera edges are anti-aliased, so this lands between pixels
-  // instead of tracing the staircase of the binary mask.
-  const med = (arr) => {
-    const a = Array.from(arr).sort((x, y) => x - y);
-    return a[a.length >> 1];
-  };
-  const br = [], bg = [], bb = [];
-  for (let i = 0; i < n; i++) {
-    for (const p of [i, (n - 1) * n + i, i * n, i * n + n - 1]) {
-      br.push(data[p * 4]);
-      bg.push(data[p * 4 + 1]);
-      bb.push(data[p * 4 + 2]);
-    }
-  }
-  const mr = med(br), mg = med(bg), mb = med(bb);
-  const dc = new Float32Array(N);
-  for (let p = 0; p < N; p++) dc[p] = Math.hypot(data[p * 4] - mr, data[p * 4 + 1] - mg, data[p * 4 + 2] - mb);
-  const dcs = boxBlur(dc, n, 1);
+  // silhouette + holes. With an AI cutout: the 0.5 iso-line of its soft mask, which
+  // follows the object's real boundary smoothly. Without one: the iso-line of
+  // colour-distance-from-background at half the object's contrast.
   const gate = boxBlur(seen, n, 2);
-  const core = [];
-  for (let p = 0; p < N; p++) if (seen[p] && d[p] > margin) core.push(dcs[p]);
-  core.sort((a, b) => a - b);
-  const contrast = core.length ? core[core.length >> 1] : 60;
-  const edgeLevel = Math.max(14, contrast * 0.5);
+  let field;
+  let edgeLevel;
+  if (sheet.soft) {
+    field = boxBlur(sheet.soft, n, 1);
+    for (let p = 0; p < N; p++) if (!(gate[p] > 0.02)) field[p] = 0;
+    edgeLevel = 0.5;
+  } else {
+    const med = (arr) => {
+      const a = Array.from(arr).sort((x, y) => x - y);
+      return a[a.length >> 1];
+    };
+    const br = [], bg = [], bb = [];
+    for (let i = 0; i < n; i++) {
+      for (const p of [i, (n - 1) * n + i, i * n, i * n + n - 1]) {
+        br.push(data[p * 4]);
+        bg.push(data[p * 4 + 1]);
+        bb.push(data[p * 4 + 2]);
+      }
+    }
+    const mr = med(br), mg = med(bg), mb = med(bb);
+    const dc = new Float32Array(N);
+    for (let p = 0; p < N; p++) dc[p] = Math.hypot(data[p * 4] - mr, data[p * 4 + 1] - mg, data[p * 4 + 2] - mb);
+    const dcs = boxBlur(dc, n, 1);
+    field = new Float32Array(N);
+    for (let p = 0; p < N; p++) field[p] = gate[p] > 0.02 ? dcs[p] : 0;
+    const core = [];
+    for (let p = 0; p < N; p++) if (seen[p] && d[p] > margin) core.push(dcs[p]);
+    core.sort((a, b) => a - b);
+    const contrast = core.length ? core[core.length >> 1] : 60;
+    edgeLevel = Math.max(14, contrast * 0.5);
+  }
   const outlines = marchingSquares(
-    (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : gate[y * n + x] > 0.02 ? dcs[y * n + x] : 0),
+    (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : field[y * n + x]),
     n,
     n,
     null,
     edgeLevel
   )
     .filter((l) => l.pts.length >= 6)
-    .map((l) => ({ pts: simplify(l.pts, 0.3), closed: l.closed, area: polyArea(l.pts) }))
+    .filter((l) => !sheet.soft || !l.closed || polyArea(l.pts) >= 0.002 * N)
+    .map((l) => ({ pts: simplify(l.pts, sheet.soft ? 0.4 : 0.3), closed: l.closed, area: polyArea(l.pts) }))
     .sort((a, b) => b.area - a.area);
 
   // interior edges: iso-lines of luminance at three levels, kept only well inside the shape
