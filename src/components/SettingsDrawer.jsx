@@ -7,6 +7,13 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const { w, h } = useSize(ref);
   const panelRef = useRef(null);
   const [construction, setConstruction] = useState(() => constructionOn());
+  const [flagUnsure, setFlagUnsure] = useState(() => {
+    try {
+      return localStorage.getItem('cc.unknown') !== 'off';
+    } catch (e) {
+      return true;
+    }
+  });
 
   useEffect(() => {
     if (!open) return undefined;
@@ -22,6 +29,15 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
     setConstruction(v);
     try {
       localStorage.setItem('cc.construction', v ? 'on' : 'off');
+    } catch (e) {
+      /* storage blocked: the toggle still reflects this session only */
+    }
+  };
+
+  const setUnsureFlag = (v) => {
+    setFlagUnsure(v);
+    try {
+      localStorage.setItem('cc.unknown', v ? 'on' : 'off');
     } catch (e) {
       /* storage blocked: the toggle still reflects this session only */
     }
@@ -140,6 +156,13 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
                 onChange={setConstructionLines}
                 label="Construction lines under the drawing"
                 hint="Shows the boxes, cylinders and cut-aways the camera found. Applies to new panels."
+              />
+              <HandToggle
+                seed="unsure"
+                checked={flagUnsure}
+                onChange={setUnsureFlag}
+                label="Draw unfamiliar scenes as unsure"
+                hint="Flags empty frames, crowded rooms and objects unlike your samples. Off = always name the nearest class."
               />
             </section>
           </div>

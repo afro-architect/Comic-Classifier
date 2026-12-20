@@ -12,13 +12,52 @@
 import * as tf from '@tensorflow/tfjs';
 import * as mobilenetModule from '@tensorflow-models/mobilenet';
 import * as knnClassifier from '@tensorflow-models/knn-classifier';
-import { observe } from './forms.js';
+import { observe, markScene, sceneState } from './forms.js';
+import { buildBank, nearestSim } from './unknown.js';
 
 export const INPUT_SIZE = 224;
 export const EMBEDDING_SIZE = 1280; // mobilenet v2 alpha=0.5 penultimate layer
 
+/** Pseudo-class id: the frame is empty, crowded, or unlike any trained class. */
+export const UNKNOWN_ID = '__unknown__';
+
 let backbone = null;
 let backbonePromise = null;
+let bank = null;
+
+function unknownOn() {
+  try {
+    return typeof localStorage === 'undefined' || localStorage.getItem('cc.unknown') !== 'off';
+  } catch (e) {
+    return true;
+  }
+}
+
+/**
+ * Decide whether the current frame is something the classifier should refuse
+ * to name. When it is, the confidences are replaced so the pseudo-class wins,
+ * which makes the app draw an "unsure" panel instead of a confident guess.
+ */
+function flagUnknown(emb, confidences) {
+  if (!confidences || !unknownOn()) {
+    markScene({ unknown: false, reason: null });
+    return confidences;
+  }
+  const scene = sceneState();
+  let reason = null;
+  if (scene.crowded) reason = 'crowded';
+  else if (!scene.object) reason = 'empty';
+  else {
+    const sim = nearestSim(bank, emb);
+    if (bank && bank.floor !== null && sim !== null && sim < bank.floor) reason = 'unmatched';
+  }
+  markScene({ unknown: !!reason, reason });
+  if (!reason) return confidences;
+  const out = {};
+  for (const id of Object.keys(confidences)) out[id] = confidences[id] * 0.03;
+  out[UNKNOWN_ID] = 0.97;
+  return out;
+}
 
 export async function loadBackbone(onProgress) {
   if (backbone) return backbone;
@@ -69,6 +108,7 @@ export function getKnn() {
 
 /** Rebuild the KNN dataset from the class list (id -> Float32Array[]). */
 export function syncKnn(classes) {
+  bank = buildBank(classes);
   const k = getKnn();
   const prev = k.getClassifierDataset();
   Object.values(prev).forEach((t) => t.dispose());
@@ -91,6 +131,7 @@ export async function knnPredict(emb, k = 3) {
   const t = tf.tensor(emb, [emb.length]);
   try {
     const res = await kn.predictClass(t, k);
+    if (res) res.confidences = flagUnknown(emb, res.confidences);
     return res; // { label, classIndex, confidences }
   } finally {
     t.dispose();
@@ -160,7 +201,7 @@ export async function trainDense(classes, { epochs = 20, batchSize = 16, learnin
 
 export function densePredict(emb) {
   if (!denseModel) return null;
-  return tf.tidy(() => {
+  const res = tf.tidy(() => {
     const t = tf.tensor2d(emb, [1, emb.length]);
     const out = denseModel.predict(t);
     const scores = out.dataSync();
@@ -174,6 +215,7 @@ export function densePredict(emb) {
     });
     return { label: best, confidences };
   });
+  return { ...res, confidences: flagUnknown(emb, res.confidences) };
 }
 
 export function hasDense() {

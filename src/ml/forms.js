@@ -164,7 +164,20 @@ export function extractFromRGBA(data, n = W) {
     const score = c.area * (1 - 0.8 * d);
     if (score > bestScore) { bestScore = score; main = c; }
   }
-  if (!main || main.area > 0.8 * N) return null;
+  if (!main || main.area > 0.8 * N) {
+    // nothing distinct to draw: an empty frame, or one so busy there is no single object
+    let cov = 0;
+    let sum = 0;
+    let sum2 = 0;
+    for (let p = 0; p < N; p++) {
+      cov += mask[p];
+      const l = 0.299 * data[p * 4] + 0.587 * data[p * 4 + 1] + 0.114 * data[p * 4 + 2];
+      sum += l;
+      sum2 += l * l;
+    }
+    const std = Math.sqrt(Math.max(0, sum2 / N - (sum / N) ** 2));
+    return cov / N > 0.4 || std > 40 ? { forms: [], source: 'none', crowded: true } : null;
+  }
 
   // moments -> principal axis
   let cx = 0, cy = 0;
@@ -301,7 +314,13 @@ export function extractFromRGBA(data, n = W) {
   for (const p of main.px) seen[p] = 1;
   for (const e of extras) for (const p of e.px) seen[p] = 1;
 
-  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n };
+  // a busy scene: several sizeable blobs, or most of the frame counts as foreground
+  let coverage = 0;
+  for (let p = 0; p < N; p++) coverage += mask[p];
+  const blobs = comps.filter((c) => c.area >= 0.015 * N).length;
+  const crowded = blobs >= 4 || coverage / N > 0.55;
+
+  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded };
 }
 
 /* ------------------------------------------------------------------ */
@@ -322,6 +341,18 @@ const FALLBACK = {
   source: 'fallback',
 };
 
+let scene = { unknown: false, reason: null };
+
+/** engine.js reports whether the current frame matches anything trained on. */
+export function markScene(info) {
+  scene = info;
+}
+
+/** What the latest frame analysis found. */
+export function sceneState() {
+  return { object: !!latest && latest.source === 'live', crowded: !!(latest && latest.crowded) };
+}
+
 /** Called with the 224px capture canvas on every embed; throttled. */
 export function observe(src) {
   if (!hasDom) return;
@@ -338,7 +369,7 @@ export function observe(src) {
     ctx.drawImage(src, 0, 0, W, W);
     const data = ctx.getImageData(0, 0, W, W).data;
     latest = extractFromRGBA(data, W);
-    if (latest) latest.vol = buildVolume(data, W, latest);
+    if (latest && latest.seen) latest.vol = buildVolume(data, W, latest);
   } catch (e) {
     latest = null;
   }
@@ -352,7 +383,7 @@ export function resolveForms(input) {
   const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
   const live = input.t && Date.now() - input.t < 1500;
   if (live) {
-    const snap = latest || NONE;
+    const snap = { ...(latest || NONE), unknown: scene.unknown, reason: scene.reason };
     cache.set(key, snap);
     if (cache.size > 60) cache.delete(cache.keys().next().value);
     return snap;

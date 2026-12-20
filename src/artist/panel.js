@@ -42,6 +42,14 @@ function wrapText(text, maxChars) {
   return lines;
 }
 
+/** a shaky hand-drawn question mark, scaled by k, dot at (qx, qy + 52k) */
+function questionMark(rng, qx, qy, k = 1) {
+  const out = [];
+  out.push(...stroke([P(qx - 26 * k, qy - 16 * k), P(qx - 8 * k, qy - 42 * k), P(qx + 22 * k, qy - 28 * k), P(qx + 14 * k, qy + 2 * k), P(qx - 2 * k, qy + 16 * k), P(qx - 4 * k, qy + 34 * k)], { width: 5.2 * k, rng, wob: 2.2 * k, taperIn: 0.2, taperOut: 0.3, step: 6, opacity: 0.85 }));
+  out.push(...loop(ellipsePoly(qx - 5 * k, qy + 52 * k, 5 * k, 5.6 * k, 10), { width: 3.4 * k, rng, wob: 1.2 * k }));
+  return out;
+}
+
 /** hand-drawn speech bubble with a tail pointing at (tx, ty) */
 function speechBubble(rng, text, x, y, w, h, tx, ty, texts) {
   const out = [];
@@ -162,10 +170,13 @@ export function buildPanel(input) {
 
   /* ---------- what the camera saw ---------- */
   const sheet = resolveForms(input);
-  const seen = sheet.source === 'live' && sheet.vol ? sheet.vol : null;
-  const blank = sheet.source === 'none';
+  const reason = sheet.unknown ? sheet.reason : null;
+  const crowded = reason === 'crowded';
+  const blank = sheet.source === 'none' && !crowded;
+  const unsure = !!sheet.unknown;
+  const seen = !crowded && sheet.source === 'live' && sheet.vol ? sheet.vol : null;
   const view = viewBox(sheet, subject);
-  prims.push(...drawConstruction(sheet, makeRng(hashString('construct' + seedKey)), view));
+  if (!crowded) prims.push(...drawConstruction(sheet, makeRng(hashString('construct' + seedKey)), view));
   const ground = seen
     ? {
       x: view.x + seen.bbox.x0 * view.w,
@@ -175,8 +186,8 @@ export function buildPanel(input) {
     }
     : subject;
 
-  if (blank || (confused && second)) {
-    if (!blank) {
+  if (blank || crowded || (confused && second && !unsure)) {
+    if (!blank && !crowded) {
       // two faint overlapping ghost sketches of the candidates
       const aKey = matchMotif(top?.label ?? label);
       const bKey = matchMotif(second.label);
@@ -194,13 +205,12 @@ export function buildPanel(input) {
     }
     prims.push(...stroke(scribble, { width: 1.2, rng, wob: 1.6, taperIn: 0.15, taperOut: 0.2, step: 6, opacity: 0.32 }));
     // big shaky question mark
-    const qx = cx + 12;
-    const qy = cy - 46;
-    prims.push(...stroke([P(qx - 26, qy - 16), P(qx - 8, qy - 42), P(qx + 22, qy - 28), P(qx + 14, qy + 2), P(qx - 2, qy + 16), P(qx - 4, qy + 34)], { width: 5.2, rng, wob: 2.2, taperIn: 0.2, taperOut: 0.3, step: 6, opacity: 0.85 }));
-    prims.push(...loop(ellipsePoly(qx - 5, qy + 52, 5, 5.6, 10), { width: 3.4, rng, wob: 1.2 }));
+    prims.push(...questionMark(rng, cx + 12, cy - 46, 1));
   } else {
     if (seen) prims.push(...drawSeen(seen, makeRng(hashString('seen' + seedKey)), view));
     else prims.push(...drawMotif(motifKey, rng, subject)); // restored panel: no stored frame
+    // an object the model cannot name: draw it, and mark it with a question
+    if (unsure) prims.push(...questionMark(rng, Math.min(subject.x + subject.w - 12, ground.x + ground.w * 0.92), ground.y + 24, 0.65));
     // grounding shadow under the subject
     const sh = smooth([
       P(ground.x + ground.w * 0.12, ground.y + ground.h * 0.98),
@@ -210,7 +220,7 @@ export function buildPanel(input) {
     ], 2, true);
     prims.push(...hatch(sh, { value: 0.38 + confidence * 0.2, rng, angle: -0.12, spacing: 5.2, width: 0.85, opacity: 0.8 }));
     // emphasis rays when very confident
-    if (confidence > 0.85) {
+    if (confidence > 0.85 && !unsure) {
       const cx = ground.x + ground.w / 2;
       const cy = ground.y + ground.h * 0.42;
       for (let i = 0; i < 12; i++) {
@@ -222,7 +232,7 @@ export function buildPanel(input) {
   }
 
   /* ---------- narrator ---------- */
-  const pose = pickPose(rng, { confidence, changed, confused: confused || blank, first });
+  const pose = pickPose(rng, { confidence, changed, confused: confused || blank || unsure, first });
   const narratorBox = { x: inner.x + inner.w * 0.66, y: inner.y + inner.h * 0.2, w: inner.w * 0.3, h: inner.h * 0.68 };
   prims.push(...drawNarrator(rng, narratorBox, pose, true));
 
@@ -239,8 +249,16 @@ export function buildPanel(input) {
     panelIndex,
     lastCaption: input.lastCaption,
   });
-  const caption = captionOverride || (blank ? 'Nothing in frame. The artist squints at an empty page.' : gen.caption);
-  const bubble = bubbleOverride || (blank ? 'Hello?' : gen.bubble);
+  const note = blank
+    ? 'Nothing in frame. The artist squints at an empty page.'
+    : crowded
+    ? 'Too much going on. The artist cannot pick one thing out of this.'
+    : unsure
+    ? 'I can see it, but it is not in my sketchbook. What is it?'
+    : null;
+  const caption = captionOverride || note || gen.caption;
+  const bubble = bubbleOverride || (blank ? 'Hello?' : crowded ? 'Too busy!' : unsure ? 'Hm?' : gen.bubble);
+  const stamp = blank ? 'empty' : crowded ? 'crowded' : unsure ? 'unsure' : `${label} · ${Math.round(confidence * 100)}%`;
 
   // speech bubble above the narrator's head
   const bw = Math.min(190, 54 + bubble.length * 11);
@@ -267,12 +285,12 @@ export function buildPanel(input) {
   prims.push(...handRect(pad + 5, pad + 5, PANEL_W - (pad + 5) * 2, PANEL_H - (pad + 5) * 2, { rng, width: 1, overshoot: 4, wob: 1, passes: 1 }));
 
   // little paper knockouts so the corner notes stay legible over hatching
-  prims.push({ d: pathData(smooth(handBoxPoly(pad + 14, pad + 14, 26 + label.length * 10, 28, rng, 2), 1, true), true), fill: PAPER, opacity: 0.88 });
+  prims.push({ d: pathData(smooth(handBoxPoly(pad + 14, pad + 14, 26 + stamp.length * 10, 28, rng, 2), 1, true), true), fill: PAPER, opacity: 0.88 });
   prims.push({ d: pathData(smooth(handBoxPoly(PANEL_W - pad - 56, pad + 14, 44, 28, rng, 2), 1, true), true), fill: PAPER, opacity: 0.88 });
 
   texts.push({ text: `#${panelIndex + 1}`, x: PANEL_W - pad - 22, y: pad + 34, size: 20, font: 'patrick', anchor: 'end', weight: 400, opacity: 0.7 });
   texts.push({
-    text: `${label} · ${Math.round(confidence * 100)}%`,
+    text: stamp,
     x: pad + 22,
     y: pad + 34,
     size: 19,
@@ -288,6 +306,6 @@ export function buildPanel(input) {
     rotation,
     prims,
     texts,
-    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex, forms: sheet.forms, seen: !!seen },
+    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex, forms: sheet.forms, seen: !!seen, unsure, reason },
   };
 }
