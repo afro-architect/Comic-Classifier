@@ -6,8 +6,9 @@
  * primitives become construction lines and shape the height field that
  * volume.js builds from the mask (built lazily, only when a panel is drawn).
  *
- * Everything is classical image analysis on a square copy of the frame (96 to
- * 192 px, chosen in Settings): no model, no network. Coordinates are
+ * Live frames use classical image analysis on a square copy of the frame (96 to
+ * 192 px, chosen in Settings). When a panel is drawn, an optional AI cutout
+ * (segment.js) replaces the mask with a cleaner one. Coordinates are
  * normalised to 0..1 of the frame.
  *
  * form = { op: 'add' | 'sub', kind: 'box' | 'sphere' | 'cylinder' | 'cone',
@@ -15,6 +16,7 @@
  */
 
 import { buildVolume } from './volume.js';
+import { segmentEnabled, segmentFrame, preloadSegmenter } from './segment.js';
 
 let W = 192;
 try {
@@ -137,8 +139,10 @@ function simpleForm(op, px, n) {
 /* main extraction (pure: RGBA bytes in, forms out)                    */
 /* ------------------------------------------------------------------ */
 
-export function extractFromRGBA(data, n = W) {
+/** `soft` (optional): n x n foreground confidence from the AI cutout. */
+export function extractFromRGBA(data, n = W, softIn = null) {
   const N = n * n;
+  let soft = softIn;
 
   // background colour = median of the border pixels, per channel
   const br = [], bg = [], bb = [];
@@ -173,6 +177,20 @@ export function extractFromRGBA(data, n = W) {
     }
   }
   mask = sm;
+
+  // AI cutout: use it instead of the colour mask when it found a sensible object
+  if (soft) {
+    const sg = new Uint8Array(N);
+    let a = 0;
+    for (let p = 0; p < N; p++) {
+      if (soft[p] > 0.5) {
+        sg[p] = 1;
+        a++;
+      }
+    }
+    if (a >= 0.03 * N && a <= 0.8 * N) mask = sg;
+    else soft = null;
+  }
 
   const { comps } = label(mask, n);
   const minArea = 0.03 * N;
@@ -341,9 +359,9 @@ export function extractFromRGBA(data, n = W) {
   let coverage = 0;
   for (let p = 0; p < N; p++) coverage += mask[p];
   const blobs = comps.filter((c) => c.area >= 0.015 * N).length;
-  const crowded = blobs >= 4 || coverage / N > 0.55;
+  const crowded = !soft && (blobs >= 4 || coverage / N > 0.55);
 
-  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded, data };
+  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded, data, soft: soft || undefined };
 }
 
 /* ------------------------------------------------------------------ */
@@ -413,6 +431,7 @@ export function currentShape() {
 
 let work = null;
 let latest = null;
+let lastSrc = null;
 const cache = new Map();
 
 // no object found in the live frame
@@ -440,6 +459,8 @@ export function sceneState() {
 export function observe(src) {
   if (!hasDom) return;
   try {
+    preloadSegmenter();
+    lastSrc = src;
     if (!work) {
       work = document.createElement('canvas');
       work.width = W;
@@ -455,22 +476,30 @@ export function observe(src) {
 
 /**
  * What the camera saw for one panel. The first (live) build snapshots the
- * newest frame analysis and builds its height field and outlines (the costly
- * part, done once per panel rather than every frame); later rebuilds
- * (thumbnails, exports) reuse that snapshot.
+ * newest frame analysis, optionally refines the mask with the AI cutout, and
+ * builds its height field and outlines (the costly part, done once per panel
+ * rather than every frame); later rebuilds (thumbnails, exports) reuse that
+ * snapshot.
  */
 export function resolveForms(input) {
   const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
   const live = input.t && Date.now() - input.t < 1500;
   if (live) {
     if (latest && latest.seen && !latest.vol) {
+      if (segmentEnabled() && lastSrc && !latest.soft) {
+        const soft = segmentFrame(lastSrc, latest.n);
+        if (soft) {
+          const again = extractFromRGBA(latest.data, latest.n, soft);
+          if (again && again.seen) latest = again;
+        }
+      }
       try {
         latest.vol = buildVolume(latest.data, latest.n, latest);
       } catch (e) {
         latest.vol = null;
       }
     }
-    const snap = { ...(latest || NONE), data: undefined, unknown: scene.unknown, reason: scene.reason };
+    const snap = { ...(latest || NONE), data: undefined, soft: undefined, unknown: scene.unknown, reason: scene.reason };
     cache.set(key, snap);
     if (cache.size > 60) cache.delete(cache.keys().next().value);
     return snap;
