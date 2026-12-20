@@ -16,6 +16,8 @@ import { makeRng, hashString } from './prng.js';
 import { drawMotif, matchMotif, motifNoun } from './motifs.js';
 import { drawNarrator, pickPose } from './narrator.js';
 import { makeCaption } from './captions.js';
+import { resolveForms, fitBox } from '../ml/forms.js';
+import { drawConstruction } from './construction.js';
 
 export const PANEL_W = 660;
 export const PANEL_H = 520;
@@ -156,6 +158,11 @@ export function buildPanel(input) {
   /* ---------- subject ---------- */
   const subject = { x: inner.x + inner.w * 0.06, y: inner.y + inner.h * 0.1, w: inner.w * 0.54, h: inner.h * 0.72 };
 
+  /* ---------- construction: boolean forms from the live camera frame ---------- */
+  const sheet = resolveForms(input);
+  prims.push(...drawConstruction(sheet, makeRng(hashString('construct' + seedKey)), subject));
+  const motifBox = fitBox(sheet, subject);
+
   if (confused && second) {
     // two faint overlapping ghost sketches of the candidates
     const aKey = matchMotif(top?.label ?? label);
@@ -178,7 +185,7 @@ export function buildPanel(input) {
     prims.push(...stroke([P(qx - 26, qy - 16), P(qx - 8, qy - 42), P(qx + 22, qy - 28), P(qx + 14, qy + 2), P(qx - 2, qy + 16), P(qx - 4, qy + 34)], { width: 5.2, rng, wob: 2.2, taperIn: 0.2, taperOut: 0.3, step: 6, opacity: 0.85 }));
     prims.push(...loop(ellipsePoly(qx - 5, qy + 52, 5, 5.6, 10), { width: 3.4, rng, wob: 1.2 }));
   } else {
-    prims.push(...drawMotif(motifKey, rng, subject));
+    prims.push(...drawMotif(motifKey, rng, motifBox));
     // grounding shadow under the subject
     const sh = smooth([
       P(subject.x + subject.w * 0.12, subject.y + subject.h * 0.98),
@@ -266,6 +273,6 @@ export function buildPanel(input) {
     rotation,
     prims,
     texts,
-    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex },
+    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex, forms: sheet.forms },
   };
 }

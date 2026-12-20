@@ -12,6 +12,7 @@
 import * as tf from '@tensorflow/tfjs';
 import * as mobilenetModule from '@tensorflow-models/mobilenet';
 import * as knnClassifier from '@tensorflow-models/knn-classifier';
+import { observe } from './forms.js';
 
 export const INPUT_SIZE = 224;
 export const EMBEDDING_SIZE = 1280; // mobilenet v2 alpha=0.5 penultimate layer
@@ -46,6 +47,8 @@ export function isReady() {
 /** Embed anything drawable (canvas / video / image) into a Float32Array. */
 export function embed(source) {
   if (!backbone) throw new Error('backbone not loaded');
+  // the capture canvas doubles as the frame for live form extraction
+  if (source && source.nodeName === 'CANVAS') observe(source);
   return tf.tidy(() => {
     const t = backbone.infer(source, true);
     const data = t.dataSync();
