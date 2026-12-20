@@ -6,8 +6,9 @@
  * primitives become construction lines and shape the height field that
  * volume.js builds from the mask (built lazily, only when a panel is drawn).
  *
- * Everything is classical image analysis on a 144x144 copy of the frame: no
- * model, no network. Coordinates are normalised to 0..1 of the frame.
+ * Everything is classical image analysis on a square copy of the frame (96 to
+ * 192 px, chosen in Settings): no model, no network. Coordinates are
+ * normalised to 0..1 of the frame.
  *
  * form = { op: 'add' | 'sub', kind: 'box' | 'sphere' | 'cylinder' | 'cone',
  *          cx, cy, w, h, angle, apex? }
@@ -15,9 +16,31 @@
 
 import { buildVolume } from './volume.js';
 
-const W = 144;
+let W = 192;
+try {
+  const saved = parseInt(localStorage.getItem('cc.detail'), 10);
+  if (saved >= 96 && saved <= 192) W = saved;
+} catch (e) {
+  W = 192;
+}
 const hasDom = typeof document !== 'undefined';
 const MAX_FORMS = 5;
+
+/** Analysis resolution in pixels (square). */
+export function detailPx() {
+  return W;
+}
+
+/** Change the analysis resolution. Samples recorded at another setting should be re-recorded. */
+export function setDetailPx(v) {
+  W = Math.max(96, Math.min(192, Math.round(v)));
+  work = null;
+  try {
+    localStorage.setItem('cc.detail', String(W));
+  } catch (e) {
+    /* storage blocked: the setting still holds for this session */
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HandButton, HandInput, HandSlider, HandToggle, InkFrame, useSize, InkX } from './hand.jsx';
-import { constructionOn, setConstructionOn } from '../ml/forms.js';
+import { constructionOn, setConstructionOn, detailPx, setDetailPx } from '../ml/forms.js';
 import { unknownEnabled, setUnknownEnabled } from '../ml/unknown.js';
 
 export default function SettingsDrawer({ open, onClose, settings, setSettings, onReink, reinkState, hasPanels }) {
@@ -9,6 +9,7 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const panelRef = useRef(null);
   const [construction, setConstruction] = useState(() => constructionOn());
   const [flagUnsure, setFlagUnsure] = useState(() => unknownEnabled());
+  const [detail, setDetail] = useState(() => detailPx());
 
   useEffect(() => {
     if (!open) return undefined;
@@ -28,6 +29,11 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const setUnsureFlag = (v) => {
     setFlagUnsure(v);
     setUnknownEnabled(v);
+  };
+
+  const setCameraDetail = (v) => {
+    setDetail(v);
+    setDetailPx(v);
   };
 
   if (!open) return null;
@@ -151,6 +157,18 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
                 label="Draw unfamiliar scenes as unsure"
                 hint="Flags empty frames, crowded rooms, and objects whose look or outline differs from your samples. Off = always name the nearest class."
               />
+              <HandSlider
+                label="Camera detail"
+                min={96}
+                max={192}
+                step={24}
+                value={detail}
+                onChange={setCameraDetail}
+                format={(v) => `${v} px`}
+              />
+              <p className="font-letter text-[14px] leading-snug text-ink45">
+                Higher = sharper outlines and more interior lines, but more work on every frame. Re-record your samples and retrain after changing it.
+              </p>
             </section>
           </div>
         </div>
