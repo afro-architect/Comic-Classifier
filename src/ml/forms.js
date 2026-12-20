@@ -2,21 +2,24 @@
  * forms.js - live "form sheet" extraction.
  *
  * Reduces the current camera frame to a seen mask plus a short list of boolean
- * primitives (additive and subtractive boxes, cylinders, spheres, cones). The
- * primitives become construction lines and shape the height field that
- * volume.js builds from the mask (built lazily, only when a panel is drawn).
+ * primitives (additive and subtractive boxes, rounded boxes, capsules,
+ * ellipsoids, cones, frustums, tori). The primitives become construction lines
+ * and shape the height field that volume.js builds from the mask (built
+ * lazily, only when a panel is drawn).
  *
  * Live frames use classical image analysis on a square copy of the frame (96 to
  * 192 px, chosen in Settings). When a panel is drawn, an optional AI cutout
- * (segment.js) replaces the mask with a cleaner one. Coordinates are
- * normalised to 0..1 of the frame.
+ * (segment.js) replaces the mask with a cleaner one, and an optional AI depth
+ * estimate (depth.js) adds a measured relief. Coordinates are normalised to
+ * 0..1 of the frame.
  *
- * form = { op: 'add' | 'sub', kind: 'box' | 'sphere' | 'cylinder' | 'cone',
- *          cx, cy, w, h, angle, apex? }
+ * form = see fit.js
  */
 
 import { buildVolume } from './volume.js';
+import { fitCsg } from './fit.js';
 import { segmentEnabled, segmentFrame, preloadSegmenter } from './segment.js';
+import { depthEnabled, depthRelief, feedDepth } from './depth.js';
 
 let W = 192;
 try {
@@ -26,7 +29,7 @@ try {
   W = 192;
 }
 const hasDom = typeof document !== 'undefined';
-const MAX_FORMS = 5;
+const MAX_FORMS = 7;
 
 /** Analysis resolution in pixels (square). */
 export function detailPx() {
@@ -139,7 +142,7 @@ function simpleForm(op, px, n) {
 /* main extraction (pure: RGBA bytes in, forms out)                    */
 /* ------------------------------------------------------------------ */
 
-/** `soft` (optional): n x n foreground confidence from the AI cutout. */
+/** `softIn` (optional): n x n foreground confidence from the AI cutout. */
 export function extractFromRGBA(data, n = W, softIn = null) {
   const N = n * n;
   let soft = softIn;
@@ -220,108 +223,9 @@ export function extractFromRGBA(data, n = W, softIn = null) {
     return cov / N > 0.4 || std > 40 ? { forms: [], source: 'none', crowded: true } : null;
   }
 
-  // moments -> principal axis
-  let cx = 0, cy = 0;
-  for (const p of main.px) { cx += p % n; cy += (p / n) | 0; }
-  cx /= main.area; cy /= main.area;
-  let xx = 0, yy = 0, xy = 0;
-  for (const p of main.px) {
-    const dx = (p % n) - cx;
-    const dy = ((p / n) | 0) - cy;
-    xx += dx * dx; yy += dy * dy; xy += dx * dy;
-  }
-  xx /= main.area; yy /= main.area; xy /= main.area;
-  const tr = xx + yy;
-  const det = xx * yy - xy * xy;
-  const disc = Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
-  const l1 = tr / 2 + disc;
-  const l2 = Math.max(1e-6, tr / 2 - disc);
-  let A = l1 / l2 < 1.15 ? 0 : 0.5 * Math.atan2(2 * xy, xx - yy);
-  if (Math.abs(A) < 0.12) A = 0;
-  if (Math.abs(Math.abs(A) - Math.PI / 2) < 0.12) A = A > 0 ? Math.PI / 2 : -Math.PI / 2;
-  const project = (ang) => {
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
-    const pts = new Float32Array(main.px.length * 2);
-    let k = 0;
-    for (const p of main.px) {
-      const dx = (p % n) - cx;
-      const dy = ((p / n) | 0) - cy;
-      const u = dx * ca + dy * sa;
-      const v = -dx * sa + dy * ca;
-      pts[k++] = u;
-      pts[k++] = v;
-      if (u < u0) u0 = u;
-      if (u > u1) u1 = u;
-      if (v < v0) v0 = v;
-      if (v > v1) v1 = v;
-    }
-    return { ang, ca, sa, u0, u1, v0, v1, pts, area: (u1 - u0 + 1) * (v1 - v0 + 1) };
-  };
-  // prefer an axis-aligned frame when it fits about as tightly as the principal one
-  let fit = project(A);
-  if (A !== 0) {
-    const flat = project(0);
-    if (flat.area <= fit.area * 1.1) fit = flat;
-  }
-  A = fit.ang;
-  const cA = fit.ca, sA = fit.sa;
-  const uMin = fit.u0, uMax = fit.u1, vMin = fit.v0, vMax = fit.v1;
-  const uv = fit.pts;
-  const bw = uMax - uMin + 1;
-  const bh = vMax - vMin + 1;
-  const cu = (uMin + uMax) / 2;
-  const cv = (vMin + vMax) / 2;
-  const toWorld = (u, v) => ({ x: cx + u * cA - v * sA, y: cy + u * sA + v * cA });
-  const centre = toWorld(cu, cv);
-
-  // corner occupancy (0..1) in the oriented box, plus end widths for taper
-  const corner = [0, 0, 0, 0]; // -u-v, +u-v, +u+v, -u+v
-  const bins = [0, 0, 0, 0];
-  for (let i = 0; i < uv.length; i += 2) {
-    const fu = (uv[i] - uMin) / bw;
-    const fv = (uv[i + 1] - vMin) / bh;
-    const left = fu < 0.25, right = fu > 0.75, top = fv < 0.25, bot = fv > 0.75;
-    if (left && top) corner[0]++;
-    if (right && top) corner[1]++;
-    if (right && bot) corner[2]++;
-    if (left && bot) corner[3]++;
-    bins[Math.min(3, Math.floor(fu * 4))]++;
-  }
-  const cArea = 0.0625 * bw * bh;
-  const cf = corner.map((c) => Math.min(1, c / cArea));
-  const avgCorner = (cf[0] + cf[1] + cf[2] + cf[3]) / 4;
-  const taper = bins[3] ? bins[0] / bins[3] : 1;
-  const dec = bins[0] > bins[1] * 1.08 && bins[1] > bins[2] * 1.08 && bins[2] > bins[3] * 1.08;
-  const inc = bins[3] > bins[2] * 1.08 && bins[2] > bins[1] * 1.08 && bins[1] > bins[0] * 1.08;
-  const aspect = bw / bh;
-
-  let kind;
-  let apex;
-  if (avgCorner >= 0.72) kind = 'box';
-  else if ((dec || inc) && (taper > 1.6 || taper < 0.62) && aspect >= 0.9) {
-    kind = 'cone';
-    apex = taper > 1 ? 1 : -1; // narrow end is the apex
-  } else if (avgCorner < 0.45) kind = aspect < 1.25 && aspect > 0.8 ? 'sphere' : 'cylinder';
-  else kind = aspect >= 1.25 || aspect <= 0.8 ? 'cylinder' : 'box';
-
-  const forms = [{
-    op: 'add', kind, cx: centre.x / n, cy: centre.y / n, w: bw / n, h: bh / n, angle: A, ...(apex ? { apex } : {}),
-  }];
-
-  // subtractive: one empty corner on an otherwise solid box -> notch
-  if (kind === 'box') {
-    const empty = cf.findIndex((v) => v < 0.3);
-    if (empty !== -1) {
-      const others = cf.filter((_, i) => i !== empty);
-      if (others.every((v) => v > 0.7)) {
-        const su = empty === 1 || empty === 2 ? 1 : -1;
-        const sv = empty >= 2 ? 1 : -1;
-        const nc = toWorld(cu + su * (bw / 2 - bw * 0.19), cv + sv * (bh / 2 - bh * 0.19));
-        forms.push({ op: 'sub', kind: 'box', cx: nc.x / n, cy: nc.y / n, w: (bw * 0.38) / n, h: (bh * 0.38) / n, angle: A });
-      }
-    }
-  }
+  // boolean primitives: the best-fitting body, then residual additions and cut-aways
+  const forms = fitCsg(mask, main, n, 3);
+  if (!forms.length) forms.push(simpleForm('add', main.px, n));
 
   // subtractive: enclosed holes (background not connected to the border)
   const bgMask = new Uint8Array(N);
@@ -337,10 +241,22 @@ export function extractFromRGBA(data, n = W, softIn = null) {
     .sort((a, b) => b.area - a.area)
     .slice(0, 2);
   for (const h of holes) forms.push(simpleForm('sub', h.px, n));
-  // a body with a hole through it (mug, ring, handle) reads as a cylinder, not a cone
-  if (holes.length && forms[0].kind === 'cone') {
-    forms[0].kind = 'cylinder';
-    delete forms[0].apex;
+
+  if (holes.length) {
+    const f0 = forms[0];
+    if (f0.kind === 'cone') {
+      // a body with a hole through it (mug, ring, handle) is a frustum, not a pointed cone
+      f0.kind = 'frustum';
+      if (f0.hw1 < f0.hw0) f0.hw1 = f0.hw0 * 0.35;
+      else f0.hw0 = f0.hw1 * 0.35;
+    } else if (f0.kind === 'sphere') {
+      const hb = aabb(holes[0].px, n);
+      const hx = (hb.x0 + hb.w / 2) / n;
+      const hy = (hb.y0 + hb.h / 2) / n;
+      const near = Math.hypot(hx - f0.cx, hy - f0.cy) < 0.2 * Math.min(f0.w, f0.h);
+      const big = holes[0].area >= 0.12 * (Math.PI / 4) * f0.w * f0.h * N;
+      if (near && big) f0.kind = 'torus';
+    }
   }
 
   // additive: separate blobs (handles, attachments, a second object)
@@ -369,7 +285,26 @@ export function extractFromRGBA(data, n = W, softIn = null) {
 /* ------------------------------------------------------------------ */
 
 export const SHAPE_DIMS = 27;
-const KINDS = ['box', 'cylinder', 'sphere', 'cone'];
+
+// the descriptor keeps its four kind slots (box, cylinder, sphere, cone) so stored samples stay valid
+function descKind(f) {
+  if (!f) return -1;
+  switch (f.kind) {
+    case 'box':
+      return 0;
+    case 'sphere':
+      return 2;
+    case 'cone':
+      return 3;
+    case 'frustum': {
+      const hi = Math.max(f.hw0 || 0, f.hw1 || 0, 1e-6);
+      const lo = Math.min(f.hw0 || 0, f.hw1 || 0);
+      return lo / hi < 0.62 ? 3 : 1;
+    }
+    default:
+      return 1; // cylinder, rounded box, capsule, torus
+  }
+}
 
 /**
  * 27 numbers: fill, log aspect, bbox share of frame, holes, form kind (4),
@@ -403,7 +338,7 @@ export function shapeFrom(res) {
   v[1] = Math.log(bw / bh);
   v[2] = (bw * bh) / (n * n);
   v[3] = Math.min(3, res.forms.filter((f) => f.op === 'sub').length) / 3;
-  const k = KINDS.indexOf(res.forms[0] && res.forms[0].kind);
+  const k = descKind(res.forms[0]);
   if (k >= 0) v[4 + k] = 1;
   v[8] = Math.min(4, (edge * edge) / (4 * Math.PI * area)) / 4;
   const scale = Math.sqrt(area);
@@ -460,6 +395,7 @@ export function observe(src) {
   if (!hasDom) return;
   try {
     preloadSegmenter();
+    feedDepth(src);
     lastSrc = src;
     if (!work) {
       work = document.createElement('canvas');
@@ -476,10 +412,10 @@ export function observe(src) {
 
 /**
  * What the camera saw for one panel. The first (live) build snapshots the
- * newest frame analysis, optionally refines the mask with the AI cutout, and
- * builds its height field and outlines (the costly part, done once per panel
- * rather than every frame); later rebuilds (thumbnails, exports) reuse that
- * snapshot.
+ * newest frame analysis, optionally refines the mask with the AI cutout and
+ * adds the AI depth relief, then builds its height field and outlines (the
+ * costly part, done once per panel rather than every frame); later rebuilds
+ * (thumbnails, exports) reuse that snapshot.
  */
 export function resolveForms(input) {
   const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
@@ -493,13 +429,21 @@ export function resolveForms(input) {
           if (again && again.seen) latest = again;
         }
       }
+      if (depthEnabled() && !latest.depth) {
+        try {
+          const rel = depthRelief(latest.seen, latest.n);
+          if (rel) latest.depth = rel;
+        } catch (e) {
+          /* no depth: the fitted primitives shape the relief */
+        }
+      }
       try {
         latest.vol = buildVolume(latest.data, latest.n, latest);
       } catch (e) {
         latest.vol = null;
       }
     }
-    const snap = { ...(latest || NONE), data: undefined, soft: undefined, unknown: scene.unknown, reason: scene.reason };
+    const snap = { ...(latest || NONE), data: undefined, soft: undefined, depth: undefined, unknown: scene.unknown, reason: scene.reason };
     cache.set(key, snap);
     if (cache.size > 60) cache.delete(cache.keys().next().value);
     return snap;
