@@ -1,7 +1,10 @@
 name: Build and publish to main
 
-# Manual only: open the Actions tab, pick this workflow, click "Run workflow".
+# Runs automatically on every push to the source branch, and can still be
+# started by hand from the Actions tab.
 on:
+  push:
+    branches: [source]
   workflow_dispatch:
 
 permissions:
