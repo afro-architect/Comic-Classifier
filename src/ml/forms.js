@@ -1,18 +1,21 @@
 /**
  * forms.js - live "form sheet" extraction.
  *
- * Reduces the current camera frame to a short list of boolean primitives
- * (additive and subtractive boxes, cylinders, spheres, cones) that the artist
- * agent draws as construction lines under the inked motif.
+ * Reduces the current camera frame to a seen mask plus a short list of boolean
+ * primitives (additive and subtractive boxes, cylinders, spheres, cones). The
+ * primitives become construction lines and shape the height field that
+ * volume.js builds from the mask.
  *
- * Everything is classical image analysis on a 64x64 copy of the frame: no
+ * Everything is classical image analysis on a 96x96 copy of the frame: no
  * model, no network. Coordinates are normalised to 0..1 of the frame.
  *
  * form = { op: 'add' | 'sub', kind: 'box' | 'sphere' | 'cylinder' | 'cone',
  *          cx, cy, w, h, angle, apex? }
  */
 
-const W = 64;
+import { buildVolume } from './volume.js';
+
+const W = 96;
 const hasDom = typeof document !== 'undefined';
 const MAX_FORMS = 5;
 
@@ -293,7 +296,12 @@ export function extractFromRGBA(data, n = W) {
     .slice(0, 2);
   for (const e of extras) forms.push(simpleForm('add', e.px, n));
 
-  return { forms: forms.slice(0, MAX_FORMS), source: 'live' };
+  // everything the camera saw: the main object plus any extra blobs
+  const seen = new Uint8Array(N);
+  for (const p of main.px) seen[p] = 1;
+  for (const e of extras) for (const p of e.px) seen[p] = 1;
+
+  return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n };
 }
 
 /* ------------------------------------------------------------------ */
@@ -305,6 +313,10 @@ let latest = null;
 let lastT = 0;
 const cache = new Map();
 
+// no object found in the live frame
+const NONE = { forms: [], source: 'none' };
+
+// panel rebuilt with no stored frame (restored session)
 const FALLBACK = {
   forms: [{ op: 'add', kind: 'box', cx: 0.5, cy: 0.5, w: 0.55, h: 0.55, angle: 0 }],
   source: 'fallback',
@@ -324,53 +336,28 @@ export function observe(src) {
     }
     const ctx = work.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(src, 0, 0, W, W);
-    latest = extractFromRGBA(ctx.getImageData(0, 0, W, W).data, W);
+    const data = ctx.getImageData(0, 0, W, W).data;
+    latest = extractFromRGBA(data, W);
+    if (latest) latest.vol = buildVolume(data, W, latest);
   } catch (e) {
     latest = null;
   }
 }
 
 /**
- * Forms for one panel. The first (live) build snapshots the newest frame
- * analysis; later rebuilds (thumbnails, exports) reuse that snapshot.
+ * What the camera saw for one panel. The first (live) build snapshots the
+ * newest frame analysis; later rebuilds (thumbnails, exports) reuse it.
  */
 export function resolveForms(input) {
   const key = `${input.panelIndex}|${input.label}|${Math.round((input.confidence || 0) * 50)}`;
   const live = input.t && Date.now() - input.t < 1500;
   if (live) {
-    cache.set(key, latest || FALLBACK);
-    if (cache.size > 200) cache.delete(cache.keys().next().value);
-    return latest || FALLBACK;
+    const snap = latest || NONE;
+    cache.set(key, snap);
+    if (cache.size > 60) cache.delete(cache.keys().next().value);
+    return snap;
   }
   return cache.get(key) || FALLBACK;
-}
-
-/** Subject box refit to the additive forms so the motif follows the object. */
-export function fitBox(sheet, subject) {
-  if (!sheet || sheet.source === 'fallback') return subject;
-  const s = Math.min(subject.w, subject.h);
-  const ox = subject.x + (subject.w - s) / 2;
-  const oy = subject.y + (subject.h - s) / 2;
-  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
-  for (const f of sheet.forms) {
-    if (f.op !== 'add') continue;
-    const hx = (Math.abs(Math.cos(f.angle)) * f.w + Math.abs(Math.sin(f.angle)) * f.h) / 2;
-    const hy = (Math.abs(Math.sin(f.angle)) * f.w + Math.abs(Math.cos(f.angle)) * f.h) / 2;
-    x0 = Math.min(x0, f.cx - hx); x1 = Math.max(x1, f.cx + hx);
-    y0 = Math.min(y0, f.cy - hy); y1 = Math.max(y1, f.cy + hy);
-  }
-  if (x1 <= x0 || y1 <= y0) return subject;
-  let w = (x1 - x0) * s * 1.12;
-  let h = (y1 - y0) * s * 1.12;
-  const mx = ox + ((x0 + x1) / 2) * s;
-  const my = oy + ((y0 + y1) / 2) * s;
-  w = Math.max(w, subject.w * 0.45);
-  h = Math.max(h, subject.h * 0.45);
-  if (w / h > 1.8) h = w / 1.8;
-  if (w / h < 0.55) w = h * 0.55;
-  w = Math.min(w, subject.w * 1.05);
-  h = Math.min(h, subject.h * 1.05);
-  return { x: mx - w / 2, y: my - h / 2, w, h };
 }
 
 export function constructionOn() {
