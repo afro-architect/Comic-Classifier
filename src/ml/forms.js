@@ -20,7 +20,7 @@
 import { buildVolume } from './volume.js';
 import { fitCsg, fitComponent, formHeightAt } from './fit.js';
 import { buildLayers } from './layers.js';
-import { segmentEnabled, segmentFrame, segmentMore, preloadSegmenter } from './segment.js';
+import { segmentEnabled, segmentStatus, segmentFrame, segmentMore, preloadSegmenter } from './segment.js';
 import { depthEnabled, depthRelief, depthScene, feedDepth } from './depth.js';
 import { grabHires } from '../lib/frameSource.js';
 
@@ -320,12 +320,23 @@ export function extractFromRGBA(data, n = W, softIn = null) {
     addBorder(i, 0); addBorder(i, n - 1); addBorder(0, i); addBorder(n - 1, i);
   }
   const mr = median(br), mg = median(bg), mb = median(bb);
+  const bgLen = Math.hypot(mr, mg, mb);
 
   const dist = new Float32Array(N);
   let maxD = 1;
   for (let p = 0; p < N; p++) {
     const i = p * 4;
-    const d = Math.hypot(data[i] - mr, data[i + 1] - mg, data[i + 2] - mb);
+    let d = Math.hypot(data[i] - mr, data[i + 1] - mg, data[i + 2] - mb);
+    // a cast shadow is the background colour made darker: same hue, scaled down.
+    // Measure only the part of the difference that is not just "darker".
+    if (bgLen > 40) {
+      const k = (data[i] * mr + data[i + 1] * mg + data[i + 2] * mb) / (bgLen * bgLen);
+      if (k > 0.3 && k < 1) {
+        const res = Math.hypot(data[i] - k * mr, data[i + 1] - k * mg, data[i + 2] - k * mb);
+        // soft shadows keep most of the hue; dark side of a real object usually does not
+        if (res < 0.14 * bgLen) d = Math.min(d, res * 1.5);
+      }
+    }
     dist[p] = d;
     if (d > maxD) maxD = d;
   }
@@ -460,7 +471,10 @@ export function extractFromRGBA(data, n = W, softIn = null) {
   let coverage = 0;
   for (let p = 0; p < N; p++) coverage += mask[p];
   const blobs = comps.filter((c) => c.area >= 0.015 * N).length;
-  const crowded = !soft && (blobs >= 4 || coverage / N > 0.55);
+  // once the AI cutout is ready it picks the object out of a busy scene, so a busy
+  // colour mask is no reason to refuse; only flag crowding when it cannot help
+  const aiReady = segmentEnabled() && segmentStatus() === 'ready';
+  const crowded = !soft && !aiReady && (blobs >= 4 || coverage / N > 0.55);
 
   return { forms: forms.slice(0, MAX_FORMS), source: 'live', seen, n, crowded, data, soft: soft || undefined, cmask: classical };
 }
