@@ -91,15 +91,29 @@ export function AnalysisStrip({ panelIndex = null }) {
   const now = Date.now();
   const secs = Math.max(0, (now - a.since) / 1000);
   const offline = !a.lastObs || now - a.lastObs > 3000;
-  const justDrawn = drawnAt.current && now - drawnAt.current < 10000 && !offline && a.stage !== 'idle' && a.stage !== 'paused';
+  const justDrawn = drawnAt.current && now - drawnAt.current < 10000 && !offline && a.stage !== 'paused' && a.stage !== 'idle';
 
   let text;
   let sub = null;
   let color = '#8d8676';
   let pulse = false;
+  const left = Math.max(0, 10 - (now - drawnAt.current) / 1000);
   if (offline) {
     text = 'Start the camera, then show me one object';
     sub = TIPS[0];
+  } else if (justDrawn) {
+    // the countdown is the time to reposition; the next capture is whatever is in frame at 0
+    const n = Math.ceil(left);
+    if (left <= 3) {
+      text = `Hold steady. Capturing in ${n}`;
+      sub = 'I will draw whatever is in front of the camera when this hits zero.';
+      color = '#b8322a';
+      pulse = true;
+    } else {
+      text = `Drawn. Panel ${panelIndex + 1} is in your strip`;
+      sub = `Your move: switch objects or turn this one to a new angle. Next capture in ${n}s.`;
+      color = '#3f6a22';
+    }
   } else if (EDGE.includes(a.stage)) {
     text = `Tracing the outer edges · ${secs.toFixed(1)}s`;
     color = '#b8322a';
@@ -108,14 +122,9 @@ export function AnalysisStrip({ panelIndex = null }) {
     text = `Adding the little details · ${secs.toFixed(1)}s`;
     color = '#b8322a';
     pulse = true;
-  } else if (justDrawn) {
-    text = `Drawn. Panel ${panelIndex + 1} is in your strip`;
-    const left = Math.max(1, Math.ceil(10 - (now - drawnAt.current) / 1000));
-    sub = `Next panel in ${left}s. Show me a different object or a new angle to draw one right away.`;
-    color = '#3f6a22';
   } else if (a.stage === 'ready') {
     text = 'Studied. The drawing is ready';
-    sub = 'Hold steady until it is added to your strip. Moving the object starts a new study.';
+    sub = 'Hold steady and it joins your strip. Moving the object starts a new study.';
     color = '#3f6a22';
   } else if (a.stage === 'paused') {
     text = 'Paused while you record samples';

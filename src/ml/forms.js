@@ -322,39 +322,46 @@ export function extractFromRGBA(data, n = W, softIn = null) {
   const mr = median(br), mg = median(bg), mb = median(bb);
   const bgLen = Math.hypot(mr, mg, mb);
 
+  // two distance maps: raw colour distance (keeps skin and dark objects honest) and a
+  // shadow-aware one (a cast shadow is the background colour made darker, same hue)
   const dist = new Float32Array(N);
+  const distS = new Float32Array(N);
   let maxD = 1;
+  let maxS = 1;
   for (let p = 0; p < N; p++) {
     const i = p * 4;
-    let d = Math.hypot(data[i] - mr, data[i + 1] - mg, data[i + 2] - mb);
-    // a cast shadow is the background colour made darker: same hue, scaled down.
-    // Measure only the part of the difference that is not just "darker".
+    const d = Math.hypot(data[i] - mr, data[i + 1] - mg, data[i + 2] - mb);
+    let ds = d;
     if (bgLen > 40) {
       const k = (data[i] * mr + data[i + 1] * mg + data[i + 2] * mb) / (bgLen * bgLen);
-      if (k > 0.3 && k < 1) {
+      if (k > 0.45 && k < 1) {
         const res = Math.hypot(data[i] - k * mr, data[i + 1] - k * mg, data[i + 2] - k * mb);
-        // soft shadows keep most of the hue; dark side of a real object usually does not
-        if (res < 0.14 * bgLen) d = Math.min(d, res * 1.5);
+        // very tight: skin and other real objects differ in hue from the wall, shadows do not
+        if (res < 0.05 * bgLen) ds = Math.min(d, res * 1.5);
       }
     }
     dist[p] = d;
+    distS[p] = ds;
     if (d > maxD) maxD = d;
+    if (ds > maxS) maxS = ds;
   }
-  const thr = Math.max(34, otsu(dist, maxD));
-  let mask = new Uint8Array(N);
-  for (let p = 0; p < N; p++) mask[p] = dist[p] > thr ? 1 : 0;
-
-  // one pass of 3x3 majority smoothing to drop speckle
-  const sm = new Uint8Array(N);
-  for (let y = 1; y < n - 1; y++) {
-    for (let x = 1; x < n - 1; x++) {
-      let c = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) c += mask[(y + dy) * n + x + dx];
-      sm[y * n + x] = c >= 5 ? 1 : 0;
+  const maskOf = (dd, mx) => {
+    const thr = Math.max(34, otsu(dd, mx));
+    const m = new Uint8Array(N);
+    for (let p = 0; p < N; p++) m[p] = dd[p] > thr ? 1 : 0;
+    // one pass of 3x3 majority smoothing to drop speckle
+    const sm = new Uint8Array(N);
+    for (let y = 1; y < n - 1; y++) {
+      for (let x = 1; x < n - 1; x++) {
+        let c = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) c += m[(y + dy) * n + x + dx];
+        sm[y * n + x] = c >= 5 ? 1 : 0;
+      }
     }
-  }
-  mask = sm;
-  const classical = mask;
+    return sm;
+  };
+  const classical = maskOf(dist, maxD); // raw: used for finger recovery and mug openings
+  let mask = maskOf(distS, maxS); // shadow-aware: used when there is no AI cutout
 
   // AI cutout: use it instead of the colour mask when it found a sensible object
   if (soft) {
