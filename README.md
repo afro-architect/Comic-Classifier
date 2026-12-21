@@ -121,7 +121,15 @@ Images: `docs/testing/round8_owl.jpg`.
 
 **Lag warnings:** the strip above each panel now says "Checking what your hand is holding" during the object step, and warns when Look for anything is downloading or on, because it makes each panel a few seconds slower. The setting hints say the same.
 
-**Next (planned, not done):** more photos of dark objects against dark skin and clothing, low light and busy rooms; a better way to find canes; drawing mugs and bottles as clear cylinders; and measuring results by labelled skin tone. We chose not to use YOLO-World because its detector licence is AGPL-3.0. These models are trained on general photo collections, and nobody has published how they perform across skin tones for hands holding objects, so we have to measure it ourselves.
+**Round 9 (bug fix, cylinder drawing, stricter object picking):** 
+- Bug found and fixed: the finger lines, knuckle line, curl loops and held-object shapes were being worked out but never drawn, because they were stored in a different point format than the drawing step reads. Since the fix, every hand shows its finger bones and knuckle line, and a held object is drawn as a bold cylinder (cups, bottles) or box (phones, books) on top of the hatching.
+- The object picker is stricter: a held thing must be no more than about four palms across, and a cane must be gripped by the whole hand. This removed a false cane that appeared above a raised hand in a classroom photo. We also removed the "headphones" query, which mislabelled a camera and phones.
+- Retest on all 25 darker-skin photos with the default settings: no object was drawn on any thumbs-up, open palm or pointing hand.
+- Still weak: the cylinder for a mug is placed from a detector box, so it is often too big or off-centre (the first mug photo and the white mug photo are the clearest examples), and it sits on top of the hand blob instead of reshaping the whole drawing. The mug is not fixed. A phone and a book read as boxes more clearly.
+- The detector can pick the wrong "cup": on the white mug photo, the highest-scoring cup box (0.50) was not the mug, while the real mug scored 0.30 and was skipped. We allow a lower score (0.25) only when four or more hand points touch the object.
+Images: `docs/testing/round9_all.jpg` (all 25) and `docs/testing/round9_held.jpg` (mugs, phone and book).
+
+**Next (planned, not done):** more photos of dark objects against dark skin and clothing, low light and busy rooms; a better way to find canes; drawing mugs and bottles as correctly sized cylinders; and measuring results by labelled skin tone. We chose not to use YOLO-World because its detector licence is AGPL-3.0. These models are trained on general photo collections, and nobody has published how they perform across skin tones for hands holding objects, so we have to measure it ourselves.
 
 **Not done yet:** results grouped by labelled skin tone, tests in real classrooms, and tests with students and assistive tools.
 

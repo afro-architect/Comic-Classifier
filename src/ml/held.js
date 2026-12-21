@@ -7,7 +7,7 @@ const mean = (arr) => [arr.reduce((t, q) => t + q[0], 0) / arr.length, arr.reduc
 
 const ROUND = new Set(['cup', 'bottle', 'vase', 'wine glass', 'bowl']);
 const SKIP = new Set(['wheelchair']); // too big to be held: named, not drawn as a held object
-const FLAT = new Set(['cell phone', 'book', 'headphones', 'remote', 'laptop', 'keyboard', 'tv', 'mouse', 'scissors', 'toothbrush', 'knife', 'fork', 'spoon']);
+const FLAT = new Set(['cell phone', 'book', 'remote', 'laptop', 'keyboard', 'tv', 'mouse', 'scissors', 'toothbrush', 'knife', 'fork', 'spoon']);
 
 /** The detected object that the hand is touching, or null. Joints and boxes are in grid units. */
 export function pickHeld(H, n, objs) {
@@ -27,9 +27,11 @@ export function pickHeld(H, n, objs) {
       const dy = Math.max(y0 - q[1], 0, q[1] - y1);
       if (Math.hypot(dx, dy) <= palm * 0.35) near++;
     }
-    if (near < 2) continue;
-    if (!o.owl && o.score < 0.35) continue;
-    const score = o.score + near * 0.05;
+    if (near < 2 || (thin && near < 4)) continue; // a cane is only believed when the whole hand grips it
+    // a held thing is a few palms across, not most of the body; a clearly gripped one (4+ points on it) may score lower
+    if (!thin && Math.max(w, h) > palm * 4) continue;
+    if (!o.owl && !(o.score >= 0.35 || (o.score >= 0.25 && near >= 4))) continue;
+    const score = o.score + near * 0.1;
     if (!best || score > best.s) best = { s: score, o, palm };
   }
   return best ? { label: best.o.label, score: best.o.score, box: best.o.box, palm: best.palm } : null;
@@ -54,7 +56,7 @@ export function probePoints(cand, H, n) {
 export function shapeHeld(cand, n, probe, hand) {
   const [bx0, by0, bx1, by1] = cand.box;
   const kind = ROUND.has(cand.label) ? 'round' : FLAT.has(cand.label) ? 'flat' : 'box';
-  const fromBox = () => ({ kind, label: cand.label, from: 'box', c: [(bx0 + bx1) / 2, (by0 + by1) / 2], u: [0, 1], v: [1, 0], a: Math.max((by1 - by0) / 2, (bx1 - bx0) / 2) * ((by1 - by0) >= (bx1 - bx0) ? 1 : 1), b: Math.min((by1 - by0) / 2, (bx1 - bx0) / 2), horizontal: (bx1 - bx0) > (by1 - by0) });
+  const fromBox = () => ({ kind, label: cand.label, from: 'box', c: [(bx0 + bx1) / 2, (by0 + by1) / 2], u: [0, 1], v: [1, 0], a: Math.max((by1 - by0) / 2, (bx1 - bx0) / 2) * ((by1 - by0) >= (bx1 - bx0) ? 1 : 1), b: Math.min((by1 - by0) / 2, (bx1 - bx0) / 2), horizontal: (bx1 - bx0) > (by1 - by0) * 1.4 });
   if (!probe) return fromBox();
   const px = [];
   for (let i = 0; i < n * n; i++) if (probe[i] > 0.5) px.push(i);

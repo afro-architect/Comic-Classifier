@@ -20,7 +20,6 @@ const ASK = [
   ['smartphone', 'cell phone', 0.15],
   ['water bottle', 'bottle', 0.15],
   ['book', 'book', 0.15],
-  ['headphones', 'headphones', 0.2],
 ];
 const QUERIES = ASK.map((a) => a[0]);
 

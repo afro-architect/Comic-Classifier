@@ -491,11 +491,11 @@ export function buildVolume(data, n, sheet) {
           return out;
         };
         const side = (sg) => [cl([o.c[0] + hx + bx[0] * rr * sg, o.c[1] + hy + bx[1] * rr * sg]), cl([o.c[0] - hx + bx[0] * rr * sg, o.c[1] - hy + bx[1] * rr * sg])];
-        for (const pts of [ell(o.c[0] + hx, o.c[1] + hy), ell(o.c[0] - hx, o.c[1] - hy), side(1), side(-1)]) inner.push({ pts, closed: false, len: pathLength(pts), bone: true });
+        for (const pts of [ell(o.c[0] + hx, o.c[1] + hy), ell(o.c[0] - hx, o.c[1] - hy), side(1), side(-1)]) inner.push({ pts, closed: false, len: pathLength(pts), bone: true, bold: true });
       } else {
         const cor = (s1, s2) => cl([o.c[0] + ax[0] * o.a * s1 + bx[0] * o.b * s2, o.c[1] + ax[1] * o.a * s1 + bx[1] * o.b * s2]);
         const box = [cor(1, 1), cor(1, -1), cor(-1, -1), cor(-1, 1), cor(1, 1)];
-        inner.push({ pts: box, closed: false, len: pathLength(box), bone: true });
+        inner.push({ pts: box, closed: false, len: pathLength(box), bone: true, bold: true });
       }
     }
     // knuckle line across the base of the fingers
@@ -513,6 +513,9 @@ export function buildVolume(data, n, sheet) {
       if (y > y1) y1 = y;
     }
   }
+
+  // hand and held-object lines are built from [x, y] pairs; the renderer wants {x, y}
+  for (const l of inner) l.pts = l.pts.map((q) => (Array.isArray(q) ? { x: q[0], y: q[1] } : q));
 
   return {
     n,

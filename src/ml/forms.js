@@ -720,7 +720,13 @@ function* enrichSteps(ctx, pic) {
           held = shapeHeld(cand, res.n, probe ? probe : null, soft);
           // the object joins the cutout, so it is drawn with the hand
           const N = res.n;
-          const merged = new Float32Array(soft);
+          // keep the object and the hand around it; the long arm and the body are left out
+          const merged = new Float32Array(N * N);
+          {
+            const [bx0, by0, bx1, by1] = cand.box;
+            const pm = cand.palm * 1.2;
+            for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (x >= bx0 - pm && x <= bx1 + pm && y >= by0 - pm && y <= by1 + pm) merged[y * N + x] = soft[y * N + x];
+          }
           if (held.from === 'cutout' && probe) {
             for (let i = 0; i < N * N; i++) if (probe[i] > 0.5) merged[i] = Math.max(merged[i], 1);
           } else {
