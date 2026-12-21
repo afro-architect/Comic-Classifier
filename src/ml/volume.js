@@ -203,10 +203,10 @@ function distanceInside(seen, n) {
       const p = y * n + x;
       if (!d[p]) continue;
       let v = d[p];
-      v = Math.min(v, (x > 0 ? d[p - 1] : 0) + 1);
-      v = Math.min(v, (y > 0 ? d[p - n] : 0) + 1);
-      v = Math.min(v, (x > 0 && y > 0 ? d[p - n - 1] : 0) + R2);
-      v = Math.min(v, (x < n - 1 && y > 0 ? d[p - n + 1] : 0) + R2);
+      v = Math.min(v, (x > 0 ? d[p - 1] : 1e6) + 1);
+      v = Math.min(v, (y > 0 ? d[p - n] : 1e6) + 1);
+      v = Math.min(v, (x > 0 && y > 0 ? d[p - n - 1] : 1e6) + R2);
+      v = Math.min(v, (x < n - 1 && y > 0 ? d[p - n + 1] : 1e6) + R2);
       d[p] = v;
     }
   }
@@ -215,10 +215,10 @@ function distanceInside(seen, n) {
       const p = y * n + x;
       if (!d[p]) continue;
       let v = d[p];
-      v = Math.min(v, (x < n - 1 ? d[p + 1] : 0) + 1);
-      v = Math.min(v, (y < n - 1 ? d[p + n] : 0) + 1);
-      v = Math.min(v, (x < n - 1 && y < n - 1 ? d[p + n + 1] : 0) + R2);
-      v = Math.min(v, (x > 0 && y < n - 1 ? d[p + n - 1] : 0) + R2);
+      v = Math.min(v, (x < n - 1 ? d[p + 1] : 1e6) + 1);
+      v = Math.min(v, (y < n - 1 ? d[p + n] : 1e6) + 1);
+      v = Math.min(v, (x < n - 1 && y < n - 1 ? d[p + n + 1] : 1e6) + R2);
+      v = Math.min(v, (x > 0 && y < n - 1 ? d[p + n - 1] : 1e6) + R2);
       d[p] = v;
     }
   }
@@ -254,8 +254,9 @@ export function buildVolume(data, n, sheet) {
       if (!seen[p]) continue;
       let best = -1;
       for (const f of adds) {
-        const hh = formHeightAt(f, x, y, n);
+        let hh = formHeightAt(f, x, y, n);
         if (hh === -1) continue;
+        if (hh !== -2 && typeof f.iou === 'number' && f.iou < 0.6) hh = -2; // poor fit: follow the real shape
         const val = hh === -2 ? RELIEF * dmax * profile(d[p], dmax) : hh * RELIEF * (Math.min(f.w, f.h) / 2) * n;
         if (val > best) best = val;
       }
@@ -282,7 +283,7 @@ export function buildVolume(data, n, sheet) {
 
   // shade = lit geometry blended with the object's own tones (dark parts hatch, light parts stay clean)
   const shade = new Float32Array(N).fill(1);
-  const at = (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : Hs[y * n + x]);
+  const at = (x, y) => Hs[Math.min(n - 1, Math.max(0, y)) * n + Math.min(n - 1, Math.max(0, x))];
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const p = y * n + x;
@@ -333,7 +334,7 @@ export function buildVolume(data, n, sheet) {
     edgeLevel = Math.max(14, contrast * 0.5);
   }
   const outlines = marchingSquares(
-    (x, y) => (x < 0 || y < 0 || x >= n || y >= n ? 0 : field[y * n + x]),
+    (x, y) => field[Math.min(n - 1, Math.max(0, y)) * n + Math.min(n - 1, Math.max(0, x))],
     n,
     n,
     null,

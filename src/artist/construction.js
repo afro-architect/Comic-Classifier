@@ -37,10 +37,14 @@ export function drawConstruction(sheet, rng, box) {
   const layered = adds.length > 1 && adds.every((f) => typeof f.z === 'number');
   const ordered = layered ? [...adds].sort((a, b) => a.z - b.z).concat(cuts) : sheet.forms;
   let drawnAdds = 0;
+  // when the best single primitive overlaps the real shape poorly (a hand, a plant), the
+  // scaffolding would only add noise: keep it as a faint hint
+  const lead = adds.reduce((m, f) => (!m || f.w * f.h > m.w * m.h ? f : m), null);
+  const poorFit = lead && typeof lead.iou === 'number' && lead.iou < 0.6;
 
   for (const f of ordered) {
     const sub = f.op === 'sub';
-    const op = (fallback ? 0.22 : 0.4) * (sub ? 0.75 : 1);
+    const op = (fallback ? 0.22 : 0.4) * (sub ? 0.75 : 1) * (poorFit ? 0.3 : 1);
     const base = { width: sub ? 0.8 : 0.95, rng, wob: 0.3, taperIn: 0.12, taperOut: 0.12, step: 5, opacity: op };
 
     const C = { x: ox + f.cx * s, y: oy + f.cy * s };

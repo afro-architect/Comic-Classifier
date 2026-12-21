@@ -112,6 +112,13 @@ export default function CameraStage({
           {source === 'still' && stillSrc && (
             <img ref={imgRef} src={stillSrc} alt="Uploaded still used as the classifier input" className="h-full w-full object-contain" style={{ filter: 'grayscale(0.35) contrast(1.08)' }} />
           )}
+          {source === 'camera' && cameraState === 'live' && (
+            <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              {[[32, 28, 1, 1], [68, 28, -1, 1], [32, 72, 1, -1], [68, 72, -1, -1]].map(([x, y, dx, dy]) => (
+                <path key={`${x}${y}`} d={`M ${x} ${y + dy * 6} L ${x} ${y} L ${x + dx * 6} ${y}`} fill="none" stroke="#f4efe3" strokeOpacity="0.55" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+              ))}
+            </svg>
+          )}
           {source === 'camera' && cameraState !== 'live' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#efe9db] p-5 text-center">
               {cameraState === 'starting' ? (
