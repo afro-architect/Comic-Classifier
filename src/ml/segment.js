@@ -24,7 +24,6 @@ try {
   enabled = true;
 }
 
-let segmenter = null;
 let status = 'idle'; // idle | loading | ready | failed
 let loading = null;
 let failures = 0;
@@ -48,38 +47,55 @@ export function setSegmentEnabled(v) {
   if (enabled) preloadSegmenter();
 }
 
-/** Start downloading the model in the background (safe to call repeatedly). */
+let worker = null;
+let nextId = 1;
+const waiting = new Map(); // request id -> resolve
+
+function startWorker() {
+  worker = new Worker(new URL('./segment.worker.js', import.meta.url));
+  worker.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.type === 'ready') {
+      status = 'ready';
+      return;
+    }
+    if (m.type === 'failed') {
+      console.warn('AI cutout could not start:', m.error);
+      status = 'failed';
+      for (const r of waiting.values()) r(null);
+      waiting.clear();
+      return;
+    }
+    const r = waiting.get(m.id);
+    if (r) {
+      waiting.delete(m.id);
+      r(m);
+    }
+  };
+  worker.onerror = (e) => {
+    console.warn('AI cutout worker error:', e && e.message);
+    status = 'failed';
+    for (const r of waiting.values()) r(null);
+    waiting.clear();
+  };
+  worker.postMessage({ type: 'init', base: BASE, model: MODEL });
+}
+
 export function preloadSegmenter() {
   if (!enabled || loading || status === 'ready' || status === 'failed') return loading;
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') return null;
   status = 'loading';
-  loading = (async () => {
-    try {
-      const mod = await import(/* @vite-ignore */ `${BASE}/vision_bundle.mjs`);
-      const vision = await mod.FilesetResolver.forVisionTasks(`${BASE}/wasm`);
-      try {
-        segmenter = await mod.InteractiveSegmenter.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL, delegate: 'CPU' },
-        });
-      } catch (e) {
-        segmenter = await mod.InteractiveSegmenter.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL, delegate: 'GPU' },
-        });
-      }
-      status = 'ready';
-    } catch (e) {
-      status = 'failed';
-    }
-  })();
+  loading = Promise.resolve();
+  try {
+    startWorker();
+  } catch (e) {
+    status = 'failed';
+  }
   return loading;
 }
 
 /** Resample a segmenter mask to an n x n Float32Array of foreground confidence (0..1). */
-function toSoft(mask, n) {
-  const w = mask.width;
-  const h = mask.height;
-  const raw = new Float32Array(mask.getAsFloat32Array());
-  mask.close();
+function toSoft(w, h, raw, n) {
   if (!w || !h || raw.length < w * h) return null;
   const out = new Float32Array(n * n);
   for (let y = 0; y < n; y++) {
@@ -100,40 +116,56 @@ function toSoft(mask, n) {
   return out;
 }
 
-function run(positives, negatives, n) {
-  const strokes = [{ brushMode: 1, point: [{ x: 0.5, y: 0.5 }], isCompleted: true }];
-  for (const p of positives) strokes.push({ brushMode: 1, point: [p], isCompleted: true });
-  for (const p of negatives) strokes.push({ brushMode: 2, point: [p], isCompleted: true });
-  return toSoft(segmenter.segment(strokes), n);
+
+/** Send a request to the worker; resolves to the n x n soft mask, or null. The page never waits on the model. */
+function ask(msg, transfer, n) {
+  return new Promise((resolve) => {
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      waiting.delete(id);
+      resolve(null);
+    }, 30000);
+    waiting.set(id, (m) => {
+      clearTimeout(timer);
+      if (!m || m.error || !m.raw) {
+        failures++;
+        if (failures >= 3) status = 'failed';
+        resolve(null);
+        return;
+      }
+      failures = 0;
+      resolve(toSoft(m.w, m.h, m.raw, n));
+    });
+    try {
+      worker.postMessage({ ...msg, id }, transfer);
+    } catch (e) {
+      waiting.delete(id);
+      clearTimeout(timer);
+      resolve(null);
+    }
+  });
 }
 
 /**
- * Pin the canvas/image and return an n x n confidence mask for the object at
- * the centre, or null when the segmenter is off, not ready or fails.
+ * Pin the canvas/image and resolve to an n x n confidence mask for the object at the
+ * centre, or null when the segmenter is off, not ready or fails. Runs in a worker.
  */
-export function segmentFrame(src, n) {
-  if (!enabled || status !== 'ready' || !segmenter || !src) return null;
+export async function segmentFrame(src, n) {
+  if (!enabled || status !== 'ready' || !worker || !src) return null;
   try {
-    segmenter.setImage(src);
-    pinned = true;
-    return run([], [], n);
+    const bitmap = await createImageBitmap(src);
+    pinned = false;
+    const out = await ask({ type: 'frame', bitmap, positives: [], negatives: [] }, [bitmap], n);
+    pinned = !!out;
+    return out;
   } catch (e) {
     pinned = false;
-    failures++;
-    if (failures >= 3) status = 'failed';
     return null;
   }
 }
 
-/**
- * Segment the same pinned image again with extra points: positives (normalised
- * {x, y}) add thin parts, negatives cut away something wrongly included.
- */
-export function segmentMore(n, positives, negatives) {
-  if (!enabled || status !== 'ready' || !segmenter || !pinned) return null;
-  try {
-    return run(positives || [], negatives || [], n);
-  } catch (e) {
-    return null;
-  }
+/** Segment the same pinned image again with extra points (fingers) and cut-away points (an arm). */
+export async function segmentMore(n, positives, negatives) {
+  if (!enabled || status !== 'ready' || !worker || !pinned) return null;
+  return ask({ type: 'more', positives: positives || [], negatives: negatives || [] }, [], n);
 }

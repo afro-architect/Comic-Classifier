@@ -592,6 +592,7 @@ let lastSrc = null;
 let lastHi = null;
 let lastExtract = 0;
 let lastProbe = 0;
+let probing = false;
 let probe = null; // { soft, t }: AI cutout of a frame the colour mask found nothing in
 let lastDepthFeed = 0;
 let objSince = 0;
@@ -617,6 +618,11 @@ export function markScene(info) {
   scene = info;
 }
 
+/** True when a finished drawing is waiting for the next panel. */
+export function prepReady() {
+  return !!ready && Date.now() - ready.t < 8000;
+}
+
 /** What the latest frame analysis found. */
 export function sceneState() {
   return { object: !!latest && latest.source === 'live', crowded: !!(latest && latest.crowded) };
@@ -630,15 +636,16 @@ export function sceneState() {
 function* enrichSteps(ctx, pic) {
   let res = ctx.res;
   if (segmentEnabled() && pic && !res.soft) {
-    yield 'cutout';
-    let soft = segmentFrame(pic, res.n);
+    // `run` is async (the cutout works in a background worker); the caller awaits it and
+    // sends the result back in. A caller that cannot wait gets undefined and skips the cutout.
+    let soft = yield { stage: 'cutout', run: () => segmentFrame(pic, res.n) };
     if (soft) {
-      yield 'fingers';
       const pts = refinePoints(res.cmask, soft, res.n);
       if (pts.positive.length || pts.negative.length) {
-        const more = segmentMore(res.n, pts.positive, pts.negative);
+        const more = yield { stage: 'fingers', run: () => segmentMore(res.n, pts.positive, pts.negative) };
         if (more && plausible(soft, more, res.n)) soft = more;
       }
+      yield 'fingers';
       const again = extractFromRGBA(res.data, res.n, soft);
       if (again && again.seen) {
         res = again;
@@ -677,16 +684,26 @@ async function runPrep(base) {
   const ctx = { res: base };
   try {
     const gen = enrichSteps(ctx, grabHires(448) || lastSrc);
-    for (;;) {
-      const step = gen.next();
-      if (step.done) break;
-      setStage(step.value);
+    let step = gen.next();
+    while (!step.done) {
+      const v = step.value;
+      setStage(typeof v === 'string' ? v : v.stage);
       // eslint-disable-next-line no-await-in-loop
       await pause();
       if (Date.now() - lastObs > 3000) {
         setStage('idle');
         return;
       }
+      let out;
+      if (v && v.run) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          out = await v.run();
+        } catch (e) {
+          out = null;
+        }
+      }
+      step = gen.next(out);
     }
     if (ctx.res && ctx.res.vol !== undefined) {
       ready = { res: ctx.res, t: Date.now(), sig };
@@ -755,15 +772,24 @@ export function observe(src) {
     // the colour mask finds nothing when the object is close to the background's colour
     // (white mug on a white wall, dark skin on a dark surface); ask the AI cutout instead
     if (!(latest && latest.source === 'live') && !recording && !prepBusy && segmentEnabled() && segmentStatus() === 'ready') {
-      if (now - lastProbe >= 2500) {
+      if (now - lastProbe >= 2500 && !probing) {
         lastProbe = now;
-        const soft = segmentFrame(lastHi || src, W);
-        let a = 0;
-        if (soft) for (let i = 0; i < soft.length; i++) if (soft[i] > 0.5) a++;
-        const c = soft ? soft[((W / 2) | 0) * W + ((W / 2) | 0)] : 0;
-        probe = soft && c > 0.5 && a >= 0.03 * W * W && a <= 0.8 * W * W ? { soft, t: now } : null;
+        probing = true;
+        segmentFrame(lastHi || src, W)
+          .then((soft) => {
+            let a = 0;
+            if (soft) for (let i = 0; i < soft.length; i++) if (soft[i] > 0.5) a++;
+            const c = soft ? soft[((W / 2) | 0) * W + ((W / 2) | 0)] : 0;
+            probe = soft && c > 0.5 && a >= 0.03 * W * W && a <= 0.8 * W * W ? { soft, t: Date.now() } : null;
+          })
+          .catch(() => {
+            probe = null;
+          })
+          .finally(() => {
+            probing = false;
+          });
       }
-      if (probe && now - probe.t < 4000) {
+      if (probe && Date.now() - probe.t < 4000) {
         const alt = extractFromRGBA(px, W, probe.soft);
         if (alt && alt.source === 'live') latest = alt;
       }

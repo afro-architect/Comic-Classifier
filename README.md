@@ -6,9 +6,54 @@ Train an image classifier in your browser from webcam frames or dropped images â
 
 Built as a STEAM / AI-literacy teaching tool: the machine learning is real and inspectable, but the visible output is a drawing, not a number.
 
-Nothing leaves the browser. MobileNet and the classifier both run client-side, and no image is ever uploaded.
+Your camera pictures stay in your browser: the classifier and the drawing both run on your own device, and no picture is uploaded. The first time you open the app it downloads a few model files (the AI cutout and the AI depth guess). After that they are saved by your browser. The optional caption feature, if you turn it on, sends text only, never a picture.
 
 ---
+
+## Work in progress: read this first
+
+This tool is not finished. The goal is simple: when the camera sees something, the pen-and-ink artist should draw what is really there, with the right outline, the right fingers and handles, and the right amount of detail. Right now it gets this right some of the time and misses at other times. We are testing, finding what goes wrong, and fixing it one piece at a time.
+
+### What we are trying to get right
+
+- **Accurate drawings from the camera.** Outlines that follow the real edge of the object. Fingers, thumbs, and handles that show up. Holes (like the inside of a mug handle) that stay open.
+- **Many skin tones.** The drawing step must work for light and dark skin, in bright and dim rooms, and on light and dark backgrounds. Some of our early versions did not. One of them treated skin on a light wall as a shadow and erased part of a hand. We fixed that, and we keep testing.
+- **Many bodies and many tools.** People hold things differently. Some use assistive tools, such as a prosthetic hand, a hearing aid, a cane, a switch, or a communication device. We have not tested these yet. They are part of the goal, not something we can promise today.
+- **Less work for the person using it.** A plain wall helps, but nobody should have to rearrange their room for the tool to work. When the tool struggles, the tool should adapt first.
+
+### What does not work well yet
+
+- Busy backgrounds and several objects in one picture can still confuse it.
+- Hard shadows can look like part of the object.
+- Pale objects on pale backgrounds (a white mug on a white wall) are hard to find.
+- Thin parts like fingers are the least reliable. Thumbs are often missed.
+- The classifier learns only from the pictures you record. If your samples show only one kind of face, hand, or skin tone, it will do worse on others. Record a mix of people and lighting.
+- We have tested mostly with a few photos and one phone. Please report what you see.
+
+### The words you will see, in plain language
+
+- **Classifier:** the part that learns from your example pictures and guesses what it is looking at now. It runs on MobileNet, a small AI model that turns a picture into a list of numbers.
+- **Artist:** the part that draws the panel. It does not decide what the object is. It draws the shape the camera sees.
+- **Mask:** a black and white picture where white means "this is the object". Everything in the drawing starts from the mask.
+- **Cutout (AI cutout):** a second, smarter way to make the mask. An AI model picks the object out of the frame, starting from a point in the middle. It helps most on busy backgrounds.
+- **Depth (AI depth):** a guess, from one flat picture, of which parts are near and which are far. We use it for shading and for drawing the background in layers.
+- **Pixel:** one tiny square of a picture. The camera analysis works on a small grid of pixels.
+- **Voxel:** a pixel in 3D, a small cube. Voxel art is built from cubes. This project borrows the idea: the artist builds the object from simple solid shapes and then draws them. It does not scan a real 3D model, so its depth is mostly an educated guess.
+- **Primitive:** one of those simple solid shapes: a box, a sphere, a cylinder, a cone, a capsule, a torus (a donut). The artist fits one or more to the object. Fingers are often fitted as capsules.
+- **Add and subtract:** the same idea as "union" and "difference" in 3D modelling programs. Add puts a shape in. Subtract cuts a shape out, like the hole of a mug handle.
+- **Outline:** the heavy line around the shape. When the object runs off the edge of the frame (an arm, for example), the line now stops at the edge instead of closing around it.
+- **Shading and hatching:** the pen lines that show light and dark. Dark parts get more lines.
+- **Unsure panel:** a panel the artist draws with a question mark when the picture does not look like anything it was taught, or the scene is empty or too busy.
+- **Grep:** a text search tool programmers use to find a word across many files. We use it to find where something happens in the code. It is not part of the app.
+
+### How we are improving it
+
+1. Someone tries the tool and describes what looks wrong.
+2. We find the step that caused it (the mask, the cutout, the shapes, the shading, or the outline).
+3. We change that one step, and test it on real photos in a browser before we publish.
+4. We write down what is still wrong.
+
+If you try it, please tell us three things: what you pointed the camera at, what the drawing looked like, and what lighting and background you used. We read every report.
 
 ## Quick start
 

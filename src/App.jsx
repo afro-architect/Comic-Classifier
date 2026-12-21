@@ -12,6 +12,7 @@ import TrainChart from './components/TrainChart.jsx';
 import { buildPanel, buildIdlePanel } from './artist/panel.js';
 import { CAPTION_LINE_COUNT } from './artist/captions.js';
 import * as engine from './ml/engine.js';
+import { prepReady } from './ml/forms.js';
 import { panelToDataURL } from './lib/raster.js';
 import { exportStripPNG, exportComicPDF } from './lib/exporters.js';
 import { idbGet, idbSet, lsGet, lsSet, serialiseClasses, deserialiseClasses } from './lib/storage.js';
@@ -445,6 +446,8 @@ export default function App() {
           if (
             top.score >= L.settings.threshold &&
             heldFor >= L.settings.debounce &&
+            // wait (up to 4 s) for the background drawing so the panel gets the full-quality version
+            (prepReady() || heldFor >= 4000) &&
             (lastAppended.current !== top.id || now - lastAppendedAt.current >= REPEAT_MS)
           ) {
             lastAppended.current = top.id;
