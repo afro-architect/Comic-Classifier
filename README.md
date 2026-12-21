@@ -86,7 +86,15 @@ Round 3 on all 25 photos. Weak: the full-body raised fist draws the whole man, t
 
 Photos are free-to-use stock images from Pexels.
 
-**Still weak:** a small hand in a full-person photo, a hand holding a mug or phone (the hand merges with the arm or shirt, and the handle opening does not show), and curled fingers (faint lines inside the fist, not separate fingers).
+**Round 4 (held objects: mug and phone at the ear), tried and not shipped:** we tried to read a held object from the shape of the hand, the same way the curled fingers work. For a mug, the idea was a short cylinder inside the curl of the fingers. For a phone at the ear, the idea was a thin flat box along the hand, placed beside a detected face. Both ran on the test photos and neither made it in:
+
+- A mug grip and a thumbs-up have almost the same hand measurements. Four fingers curled, thumb out, and a similar gap between thumb and fingertips. In our photos the mug grip measured 1.47 palm lengths of thumb-to-fingertip gap, and the two thumbs-up photos measured 1.15 and 1.48. The rule would have drawn a mug on a thumbs-up. Hand joints alone cannot tell them apart.
+- For the phone at the ear, the face finder did not find the face in one of two ear photos (the hand covers the ear and cheek). We tried lowering the face finder's threshold. That found five faces in a photo with none, which would have cut false faces out of real hands, so we put it back. The second ear photo turned out to be a man holding a camera, not a phone, and the rule correctly stayed off.
+- What it would take: finding the mug or phone itself with an object finder, then using the hand to place it. That also needs many more photos of mugs and phones in dark and light hands, in more light conditions.
+
+Nothing from round 4 is in the app. The mug and phone photos still draw as a hand merged with the arm or shirt.
+
+**Still weak:** a small hand in a full-person photo (set aside for now), a hand holding a mug or phone (the hand merges with the arm or shirt, and the handle opening does not show), and curled fingers (faint lines inside the fist, not separate fingers).
 
 **Not done yet:** results grouped by labelled skin tone, tests in real classrooms, and tests with students and assistive tools.
 
@@ -264,6 +272,30 @@ Chromium-based browsers are best supported. Safari works but webcam capture is m
 - Export/import a trained class set as JSON so a teacher can hand students a pre-trained model.
 - More motifs — each is a self-contained function in `motifs.js` drawn in unit space, so adding one is roughly 30 lines plus a keyword entry.
 - A shared mode where two people train against the same feed and their strips diverge.
+
+---
+
+## Use of AI assistance
+
+This project was made by Monica Leslie with an AI agent, Perplexity Computer. The table uses the [CRediT contributor roles](https://credit.niso.org/) to say who did what. AI tools cannot be authors or take responsibility for work, so Monica Leslie is the person accountable for this project, and Perplexity is listed as an AI tool, not as an author. This is a draft for Monica to correct and confirm.
+
+| Role | Monica Leslie | Perplexity Computer (AI) |
+| --- | --- | --- |
+| Conceptualization | Yes: the idea, the equity purpose (a tool students of color can use, designed so their identities are included), and who it is for | No |
+| Methodology | Yes: the approach of building curled fingers from cylinder shapes with shadow lines between them, the held-object idea for mugs and phones, and the requirement to test across a range of darker skin tones and conditions | Supporting: turned those ideas into working rules and tested them |
+| Software | Directed what to build | Yes: wrote and changed the code |
+| Investigation | Chose which problems to work on and in what order | Yes: ran the tests, found and diagnosed failures |
+| Data curation | Set what the test photos should include | Yes: gathered the free-to-use stock photos |
+| Formal analysis | No | Yes: counted and compared test results |
+| Validation | Yes: reads the results, decides what counts as fixed, and checks claims against her own experience teaching in urban Title I schools | Supporting: ran repeat tests |
+| Visualization | Set the drawing style | Yes: made the test montages |
+| Writing, original draft | Directed the plain-language aim and tone | Yes: wrote the first draft of this README |
+| Writing, review and editing | Yes: reviews and corrects the README | Supporting |
+| Project administration | Yes: sets priorities and approves every change before it goes live | No |
+| Supervision | Yes | No |
+| Resources, Funding acquisition | Not applicable | Not applicable |
+
+Nothing here was tested on a real device or with students yet. All code changes went live only after Monica approved them.
 
 ---
 
