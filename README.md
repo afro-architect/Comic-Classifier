@@ -14,6 +14,10 @@ Your camera pictures stay in your browser: the classifier and the drawing both r
 
 This tool is not finished. The goal is simple: when the camera sees something, the pen-and-ink artist should draw what is really there, with the right outline, the right fingers and handles, and the right amount of detail. Right now it gets this right some of the time and misses at other times. We are testing, finding what goes wrong, and fixing it one piece at a time.
 
+### Who this is for
+
+This tool is meant for students of color, and for Black and brown students in particular, in schools where most students are not the people that AI tools are usually built and tested on. If it works well only on light skin, it has failed at its main job, and we will say so plainly. Students will also use it in rooms they cannot control: bright, dim, cluttered, shared. So the rule for this project is that dark skin, mixed lighting and busy rooms are the main test, not extra tests added at the end.
+
 ### What we are trying to get right
 
 - **Accurate drawings from the camera.** Outlines that follow the real edge of the object. Fingers, thumbs, and handles that show up. Holes (like the inside of a mug handle) that stay open.
@@ -26,9 +30,10 @@ This tool is not finished. The goal is simple: when the camera sees something, t
 - Busy backgrounds and several objects in one picture can still confuse it.
 - Hard shadows can look like part of the object.
 - Pale objects on pale backgrounds (a white mug on a white wall) are hard to find.
-- Thin parts like fingers are the least reliable. Thumbs are often missed.
+- Thin parts like fingers are the least reliable. Thumbs are often missed. Curled fingers in a fist draw as faint knuckle lines, not as separate fingers.
+- A hand held very close, filling the whole frame, is not found by the hand finder, so it falls back to the older, weaker method.
 - The classifier learns only from the pictures you record. If your samples show only one kind of face, hand, or skin tone, it will do worse on others. Record a mix of people and lighting.
-- We have tested mostly with a few photos and one phone. Please report what you see.
+- We have tested mostly with a small set of stock photos on a computer, and not yet with a range of dark skin tones, lighting or students. Until we do, treat every result as unproven for any one person. Please report what you see.
 
 ### The words you will see, in plain language
 
@@ -36,6 +41,7 @@ This tool is not finished. The goal is simple: when the camera sees something, t
 - **Artist:** the part that draws the panel. It does not decide what the object is. It draws the shape the camera sees.
 - **Mask:** a black and white picture where white means "this is the object". Everything in the drawing starts from the mask.
 - **Cutout (AI cutout):** a second, smarter way to make the mask. An AI model picks the object out of the frame, starting from a point in the middle. It helps most on busy backgrounds.
+- **Hand finder:** an AI model that looks for hands anywhere in the picture and marks 21 joints on each one (fingertips, knuckles, wrist). When it finds a hand, the cutout starts from those joints instead of the middle of the frame, which helps with hands held off to the side or beside a shirt or sweater. It is trained on photos, so it may be less reliable for some skin tones and some hands, and for hands that look different from the ones it learned from. We are measuring this and will publish what we find.
 - **Depth (AI depth):** a guess, from one flat picture, of which parts are near and which are far. We use it for shading and for drawing the background in layers.
 - **Pixel:** one tiny square of a picture. The camera analysis works on a small grid of pixels.
 - **Voxel:** a pixel in 3D, a small cube. Voxel art is built from cubes. This project borrows the idea: the artist builds the object from simple solid shapes and then draws them. It does not scan a real 3D model, so its depth is mostly an educated guess.
@@ -52,6 +58,10 @@ This tool is not finished. The goal is simple: when the camera sees something, t
 2. We find the step that caused it (the mask, the cutout, the shapes, the shading, or the outline).
 3. We change that one step, and test it on real photos in a browser before we publish.
 4. We write down what is still wrong.
+
+### Our testing plan
+
+Before we call any step "working", we test it on a set of photos that covers a range of dark skin tones, indoor and outdoor light, dim rooms, light behind the hand, white and pale walls, busy rooms, and hands holding objects. We will keep the results in the open, including where it fails, and we will fix failures before adding new features. Testing with students, with their permission and their families' permission, is the next step after the photo set.
 
 If you try it, please tell us three things: what you pointed the camera at, what the drawing looked like, and what lighting and background you used. We read every report.
 

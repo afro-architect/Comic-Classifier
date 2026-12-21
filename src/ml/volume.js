@@ -368,6 +368,22 @@ export function buildVolume(data, n, sheet) {
   }
   inner.sort((a, b) => b.len - a.len);
   inner.length = Math.min(inner.length, 10);
+  // a detected hand: trace each finger's bones, so curled fingers read as fingers and not one fist
+  if (sheet.hand && sheet.hand.length === 21) {
+    const H = sheet.hand;
+    const inside = (q) => {
+      const ix = Math.floor(q[0]);
+      const iy = Math.floor(q[1]);
+      return ix >= 0 && iy >= 0 && ix < n && iy < n && seen[iy * n + ix];
+    };
+    for (const chain of [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]) {
+      const pts = chain.map((i) => H[i]).filter(inside);
+      if (pts.length >= 2) inner.push({ pts, closed: false, len: pathLength(pts), bone: true });
+    }
+    // knuckle line across the base of the fingers
+    const k = [5, 9, 13, 17].map((i) => H[i]).filter(inside);
+    if (k.length >= 3) inner.push({ pts: k, closed: false, len: pathLength(k), bone: true });
+  }
 
   let x0 = n, y0 = n, x1 = 0, y1 = 0;
   for (let y = 0; y < n; y++) {

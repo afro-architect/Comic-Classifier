@@ -28,6 +28,12 @@ let status = 'idle'; // idle | loading | ready | failed
 let loading = null;
 let failures = 0;
 let pinned = false;
+let lastJoints = null; // 21 hand joints (0..1 across the frame) when the cutout was guided by a detected hand
+
+/** Joints of the hand the last cutout followed, scaled to an n x n grid, or null. */
+export function handJoints(n) {
+  return lastJoints ? lastJoints.map(([x, y]) => [x * n, y * n]) : null;
+}
 
 export function segmentEnabled() {
   return enabled;
@@ -134,6 +140,7 @@ function ask(msg, transfer, n) {
         return;
       }
       failures = 0;
+      if (m.id !== undefined && msg.type === 'frame') lastJoints = m.joints || null;
       resolve(toSoft(m.w, m.h, m.raw, n));
     });
     try {

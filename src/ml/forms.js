@@ -20,7 +20,7 @@
 import { buildVolume } from './volume.js';
 import { fitCsg, fitComponent, formHeightAt } from './fit.js';
 import { buildLayers } from './layers.js';
-import { segmentEnabled, segmentStatus, segmentFrame, segmentMore, preloadSegmenter } from './segment.js';
+import { segmentEnabled, segmentStatus, segmentFrame, segmentMore, handJoints, preloadSegmenter } from './segment.js';
 import { depthEnabled, depthRelief, depthScene, feedDepth } from './depth.js';
 import { grabHires } from '../lib/frameSource.js';
 
@@ -639,8 +639,10 @@ function* enrichSteps(ctx, pic) {
     // `run` is async (the cutout works in a background worker); the caller awaits it and
     // sends the result back in. A caller that cannot wait gets undefined and skips the cutout.
     let soft = yield { stage: 'cutout', run: () => segmentFrame(pic, res.n) };
+    const joints = soft ? handJoints(res.n) : null;
     if (soft) {
-      const pts = refinePoints(res.cmask, soft, res.n);
+      // a detected hand already guided the cutout; the finger-point refinement is for the centre-point method
+      const pts = joints ? { positive: [], negative: [] } : refinePoints(res.cmask, soft, res.n);
       if (pts.positive.length || pts.negative.length) {
         const more = yield { stage: 'fingers', run: () => segmentMore(res.n, pts.positive, pts.negative) };
         if (more && plausible(soft, more, res.n)) soft = more;
@@ -651,6 +653,7 @@ function* enrichSteps(ctx, pic) {
         res = again;
         ctx.res = res;
       }
+      if (joints) res.hand = joints;
     }
   }
   if (depthEnabled() && !res.depth) {
