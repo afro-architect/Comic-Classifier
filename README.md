@@ -92,7 +92,9 @@ Photos are free-to-use stock images from Pexels.
 - For the phone at the ear, the face finder did not find the face in one of two ear photos (the hand covers the ear and cheek). We tried lowering the face finder's threshold. That found five faces in a photo with none, which would have cut false faces out of real hands, so we put it back. The second ear photo turned out to be a man holding a camera, not a phone, and the rule correctly stayed off.
 - What it would take: finding the mug or phone itself with an object finder, then using the hand to place it. That also needs many more photos of mugs and phones in dark and light hands, in more light conditions.
 
-Nothing from round 4 is in the app. The mug and phone photos still draw as a hand merged with the arm or shirt.
+**Round 5 (asking the cutout tool what is inside the curl), tried and not shipped:** the next idea was to probe the photo at a point inside the curl of the fingers and keep the result only if it was a compact, separate shape that touches the fingertips and does not run into the wrist. On the two thumbs-up photos and a second fist photo, the probe correctly found no object, so it did not draw a mug on a thumbs-up. On the one mug photo it also found no mug: the probes landed on the hand, the shirt, or a large blob the size of the man's chest, and the checks rejected all of them. The mug hangs below the hand by its handle, farther than the probe points reached. Widening the search risks accepting shirts and sleeves as mugs, and each probe adds processing time on every fist. We did not ship it.
+
+Nothing from rounds 4 or 5 is in the app. The mug and phone photos still draw as a hand merged with the arm or shirt.
 
 **Still weak:** a small hand in a full-person photo (set aside for now), a hand holding a mug or phone (the hand merges with the arm or shirt, and the handle opening does not show), and curled fingers (faint lines inside the fist, not separate fingers).
 
