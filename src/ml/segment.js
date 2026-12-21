@@ -28,11 +28,11 @@ let status = 'idle'; // idle | loading | ready | failed
 let loading = null;
 let failures = 0;
 let pinned = false;
-let lastJoints = null; // 21 hand joints (0..1 across the frame) when the cutout was guided by a detected hand
+let lastJoints = null; // for each hand followed, 21 joints (0..1 across the frame) when the cutout was guided by a detected hand
 
 /** Joints of the hand the last cutout followed, scaled to an n x n grid, or null. */
 export function handJoints(n) {
-  return lastJoints ? lastJoints.map(([x, y]) => [x * n, y * n]) : null;
+  return lastJoints ? lastJoints.map((H) => H.map(([x, y]) => [x * n, y * n])) : null;
 }
 
 export function segmentEnabled() {

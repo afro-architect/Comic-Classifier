@@ -41,7 +41,7 @@ This tool is meant for students of color, and for Black and brown students in pa
 - **Artist:** the part that draws the panel. It does not decide what the object is. It draws the shape the camera sees.
 - **Mask:** a black and white picture where white means "this is the object". Everything in the drawing starts from the mask.
 - **Cutout (AI cutout):** a second, smarter way to make the mask. An AI model picks the object out of the frame, starting from a point in the middle. It helps most on busy backgrounds.
-- **Hand finder:** an AI model that looks for hands anywhere in the picture and marks 21 joints on each one (fingertips, knuckles, wrist). When it finds a hand, the cutout starts from those joints instead of the middle of the frame, which helps with hands held off to the side or beside a shirt or sweater. It is trained on photos, so it may be less reliable for some skin tones and some hands, and for hands that look different from the ones it learned from. We are measuring this and will publish what we find.
+- **Hand finder:** an AI model that looks for hands anywhere in the picture and marks 21 joints on each one (fingertips, knuckles, wrist). When it finds a hand, the cutout starts from those joints instead of the middle of the frame, which helps with hands held off to the side or beside a shirt or sweater. It also uses a small face finder, only to keep faces and hair out of a hand's cutout. These models are trained on photos, so they may be less reliable for some skin tones and some hands, and for hands that look different from the ones it learned from. We are measuring this and will publish what we find.
 - **Depth (AI depth):** a guess, from one flat picture, of which parts are near and which are far. We use it for shading and for drawing the background in layers.
 - **Pixel:** one tiny square of a picture. The camera analysis works on a small grid of pixels.
 - **Voxel:** a pixel in 3D, a small cube. Voxel art is built from cubes. This project borrows the idea: the artist builds the object from simple solid shapes and then draws them. It does not scan a real 3D model, so its depth is mostly an educated guess.
@@ -51,6 +51,20 @@ This tool is meant for students of color, and for Black and brown students in pa
 - **Shading and hatching:** the pen lines that show light and dark. Dark parts get more lines.
 - **Unsure panel:** a panel the artist draws with a question mark when the picture does not look like anything it was taught, or the scene is empty or too busy.
 - **Grep:** a text search tool programmers use to find a word across many files. We use it to find where something happens in the code. It is not part of the app.
+
+### Test log
+
+We keep a plain record of what we tried and what happened, including failures. These are stock photos picked by eye, not a measured range of skin tones, and not students. Treat the numbers as a starting point.
+
+**Round 1 (hand finder, 27 photos of brown and dark brown hands in varied light and rooms):** a hand was found in 22 of 27. When found, the cutout followed the hand cleanly, including a palm held off to one side against a sweater and a palm beside a white shirt. Before the hand finder, the same photos often drew the sweater or the shirt instead of the hand.
+
+**Hands the finder missed in round 1:** a hand gripping a cane in warm low light, a phone held to the ear, an extreme close-up of fingers filling the frame, and fingertips gripping the top of a sheet of paper.
+
+**Round 2 (changes):** a blurred hand close to the camera is now picked over a small hand behind it, two hands are followed instead of one, and a face finder keeps cheeks and hair out of a hand's cutout. Checked on six photos that were weak before. A boy with hands at his head now draws hands, not his face.
+
+**Still weak:** a small hand in a full-person photo, a hand holding a mug or phone (the hand merges with the arm or shirt, and the handle opening does not show), and curled fingers (faint lines inside the fist, not separate fingers).
+
+**Not done yet:** results grouped by labelled skin tone, tests in real classrooms, and tests with students and assistive tools.
 
 ### How we are improving it
 

@@ -3,7 +3,8 @@
  * cutout never freezes the camera, the record button or the confidence bars.
  */
 let seg = null;
-let hands = null; // MediaPipe hand landmarker: finds hands anywhere in the frame, with 21 joints each
+let hands = null;
+let faces = null; // face finder, used only to keep faces and hair out of a hand's cutout // MediaPipe hand landmarker: finds hands anywhere in the frame, with 21 joints each
 const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
 async function init(base, model) {
@@ -23,22 +24,38 @@ async function init(base, model) {
     hands = await mod.HandLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetPath: HAND_MODEL, delegate: 'CPU' },
       runningMode: 'IMAGE',
-      numHands: 2,
-      minHandDetectionConfidence: 0.3,
-      minHandPresenceConfidence: 0.3,
+      numHands: 4,
+      minHandDetectionConfidence: 0.2,
+      minHandPresenceConfidence: 0.2,
     });
   } catch (e) {
     hands = null; // no hand finder: the centre-point cutout still works
+  }
+  try {
+    faces = await mod.FaceDetector.createFromOptions(vision, { baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'CPU' }, runningMode: 'IMAGE', minDetectionConfidence: 0.3 });
+  } catch (e) {
+    faces = null;
   }
 }
 
 const POS = [0, 1, 2, 5, 9, 13, 17, 4, 8, 12, 16, 20, 3, 6, 10, 14, 18];
 
-/** Prompt points for the biggest hand: its joints as positives, a ring of points around it as negatives. */
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
+
+const boxOf = (L) => {
+  const xs = L.map((q) => q.x);
+  const ys = L.map((q) => q.y);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+};
+const inBox = (p, b, pad) => p.x > b.x0 - pad && p.x < b.x1 + pad && p.y > b.y0 - pad && p.y < b.y1 + pad;
+
+/**
+ * Prompt points for the hands in the frame: every clearly visible hand's joints are positives;
+ * a ring around each hand, and the middle and top of any face, are negatives (so a hand held
+ * to a cheek or forehead does not pull the face or hair into the cutout).
+ */
 function handPrompt(bitmap) {
-  if (!hands) {
-    return null;
-  }
+  if (!hands) return null;
   let r;
   try {
     r = hands.detect(bitmap);
@@ -46,35 +63,46 @@ function handPrompt(bitmap) {
     return null;
   }
   if (!r || !r.landmarks || !r.landmarks.length) return null;
-  let best = null;
-  let bestA = -1;
-  for (const L of r.landmarks) {
-    const xs = L.map((q) => q.x);
-    const ys = L.map((q) => q.y);
-    const a = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
-    if (a > bestA) {
-      bestA = a;
-      best = L;
+  const all = r.landmarks.map((L) => ({ L, b: boxOf(L) })).map((h) => ({ ...h, a: (h.b.x1 - h.b.x0) * (h.b.y1 - h.b.y0) }));
+  const biggest = Math.max(...all.map((h) => h.a));
+  // keep the hands that are a fair size next to the biggest one; ignore tiny far-off ones
+  const picked = all.filter((h) => h.a >= 0.25 * biggest).sort((p, q) => q.a - p.a).slice(0, 2);
+  const boxes = picked.map((h) => h.b);
+  const negatives = [];
+  const addNeg = (p) => {
+    if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99) return;
+    if (boxes.some((b) => inBox(p, b, 0.01))) return;
+    negatives.push(p);
+  };
+  for (const { b } of picked) {
+    const mx = (b.x1 - b.x0) * 0.5;
+    const my = (b.y1 - b.y0) * 0.5;
+    const cx = (b.x0 + b.x1) / 2;
+    const cy = (b.y0 + b.y1) / 2;
+    for (const [x, y] of [[b.x0 - mx, b.y0 - my], [b.x1 + mx, b.y0 - my], [b.x0 - mx, b.y1 + my], [b.x1 + mx, b.y1 + my], [cx, b.y0 - my], [cx, b.y1 + my], [b.x0 - mx, cy], [b.x1 + mx, cy]]) addNeg({ x, y });
+  }
+  if (faces) {
+    try {
+      const fr = faces.detect(bitmap);
+      for (const d of (fr && fr.detections) || []) {
+        const bb = d.boundingBox;
+        if (!bb) continue;
+        const W = bitmap.width;
+        const H = bitmap.height;
+        const fx = (bb.originX + bb.width / 2) / W;
+        const fy = (bb.originY + bb.height / 2) / H;
+        addNeg({ x: fx, y: fy });
+        addNeg({ x: fx, y: (bb.originY - bb.height * 0.25) / H }); // hair above the face
+        addNeg({ x: (bb.originX + bb.width * 0.15) / W, y: (bb.originY + bb.height * 0.85) / H }); // chin and jaw
+      }
+    } catch (e) {
+      /* no face check: the hand ring still applies */
     }
   }
-  const xs = best.map((q) => q.x);
-  const ys = best.map((q) => q.y);
-  const x0 = Math.min(...xs);
-  const x1 = Math.max(...xs);
-  const y0 = Math.min(...ys);
-  const y1 = Math.max(...ys);
-  const mx = (x1 - x0) * 0.5;
-  const my = (y1 - y0) * 0.5;
-  const cx = (x0 + x1) / 2;
-  const cy = (y0 + y1) / 2;
-  const negatives = [];
-  for (const [a, b] of [[x0 - mx, y0 - my], [x1 + mx, y0 - my], [x0 - mx, y1 + my], [x1 + mx, y1 + my], [cx, y0 - my], [cx, y1 + my], [x0 - mx, cy], [x1 + mx, cy]]) {
-    if (a > 0.01 && a < 0.99 && b > 0.01 && b < 0.99) negatives.push({ x: a, y: b });
-  }
   return {
-    positives: POS.map((i) => ({ x: best[i].x, y: best[i].y })),
+    positives: picked.flatMap((h) => POS.map((i) => ({ x: h.L[i].x, y: h.L[i].y }))),
     negatives,
-    joints: best.map((q) => [q.x, q.y]),
+    joints: picked.map((h) => h.L.map((q) => [q.x, q.y])),
   };
 }
 

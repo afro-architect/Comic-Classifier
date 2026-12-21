@@ -369,8 +369,8 @@ export function buildVolume(data, n, sheet) {
   inner.sort((a, b) => b.len - a.len);
   inner.length = Math.min(inner.length, 10);
   // a detected hand: trace each finger's bones, so curled fingers read as fingers and not one fist
-  if (sheet.hand && sheet.hand.length === 21) {
-    const H = sheet.hand;
+  for (const H of sheet.hand || []) {
+    if (!H || H.length !== 21) continue;
     const inside = (q) => {
       const ix = Math.floor(q[0]);
       const iy = Math.floor(q[1]);
