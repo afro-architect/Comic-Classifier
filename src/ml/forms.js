@@ -633,13 +633,73 @@ export function sceneState() {
  * run, so the caller can show it and give the browser a breather before it starts.
  * `ctx.res` is the extraction result being improved; `pic` is the sharp frame.
  */
+/** Bounding box of the followed hands, on the n x n grid, and the share of the frame it covers. */
+function handBox(hands, n) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const H of hands) {
+    for (const [x, y] of H) {
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (!(x1 > x0 && y1 > y0)) return null;
+  return { x0: x0 / n, y0: y0 / n, x1: x1 / n, y1: y1 / n, area: ((x1 - x0) * (y1 - y0)) / (n * n) };
+}
+
+/** A square crop of the frame around the hand box: a sharp copy for the models and an n x n copy of the pixels. */
+function cropAround(pic, box, n) {
+  try {
+    const W = pic.width || pic.videoWidth || pic.naturalWidth;
+    const H = pic.height || pic.videoHeight || pic.naturalHeight;
+    if (!W || !H) return null;
+    const cx = ((box.x0 + box.x1) / 2) * W;
+    const cy = ((box.y0 + box.y1) / 2) * H;
+    const side = Math.min(Math.min(W, H), Math.max((box.x1 - box.x0) * W, (box.y1 - box.y0) * H) * 2.6);
+    const sx = Math.max(0, Math.min(W - side, cx - side / 2));
+    const sy = Math.max(0, Math.min(H - side, cy - side / 2));
+    const big = document.createElement('canvas');
+    big.width = 448;
+    big.height = 448;
+    big.getContext('2d').drawImage(pic, sx, sy, side, side, 0, 0, 448, 448);
+    const small = document.createElement('canvas');
+    small.width = n;
+    small.height = n;
+    const g = small.getContext('2d', { willReadFrequently: true });
+    g.drawImage(big, 0, 0, n, n);
+    return { big, data: g.getImageData(0, 0, n, n).data };
+  } catch (e) {
+    return null;
+  }
+}
+
 function* enrichSteps(ctx, pic) {
   let res = ctx.res;
   if (segmentEnabled() && pic && !res.soft) {
     // `run` is async (the cutout works in a background worker); the caller awaits it and
     // sends the result back in. A caller that cannot wait gets undefined and skips the cutout.
     let soft = yield { stage: 'cutout', run: () => segmentFrame(pic, res.n) };
-    const joints = soft ? handJoints(res.n) : null;
+    let joints = soft ? handJoints(res.n) : null;
+    const box = joints ? handBox(joints, res.n) : null;
+    if (box && box.area < 0.1) {
+      // a small hand in a big scene: look again at a square around the hand, so it gets the whole grid
+      const crop = cropAround(pic, box, res.n);
+      if (crop) {
+        const soft2 = yield { stage: 'cutout', run: () => segmentFrame(crop.big, res.n) };
+        const joints2 = soft2 ? handJoints(res.n) : null;
+        const box2 = joints2 ? handBox(joints2, res.n) : null;
+        if (soft2 && box2 && box2.area > box.area * 1.5) {
+          soft = soft2;
+          joints = joints2;
+          res = { ...res, data: crop.data };
+          ctx.res = res;
+        }
+      }
+    }
     if (soft) {
       // a detected hand already guided the cutout; the finger-point refinement is for the centre-point method
       const pts = joints ? { positive: [], negative: [] } : refinePoints(res.cmask, soft, res.n);

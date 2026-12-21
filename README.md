@@ -60,7 +60,27 @@ We keep a plain record of what we tried and what happened, including failures. T
 
 **Hands the finder missed in round 1:** a hand gripping a cane in warm low light, a phone held to the ear, an extreme close-up of fingers filling the frame, and fingertips gripping the top of a sheet of paper.
 
+![Round 1: hand-guided cutouts on 15 darker-skin test photos](docs/testing/hl_seg.jpg)
+
+Round 1 cutouts: the hand finder guides where the cutout goes.
+
+![Round 1: drawings made from those cutouts](docs/testing/n2.jpg)
+
+Round 1 drawings from the same photos.
+
 **Round 2 (changes):** a blurred hand close to the camera is now picked over a small hand behind it, two hands are followed instead of one, and a face finder keeps cheeks and hair out of a hand's cutout. Checked on six photos that were weak before. A boy with hands at his head now draws hands, not his face.
+
+![Round 2: blurred palm, two hands, hand at face, mug, phone, tiny hand](docs/testing/f1.jpg)
+
+Round 2: fixes and remaining failures side by side.
+
+**Round 3 (curled fingers, mug and phone, small hands):** each finger now gets a faint bone line and short crease marks at the knuckles, so a fist shows a little structure. It is a modest gain, not separate fingers. For a hand holding a mug or phone, one fix (pushing the cutout away from the forearm) made the mug photo worse, so we removed it; the hand still merges with the arm or shirt. For small hands, we tried re-running the cutout on a close crop around the hand, but in the test photos the hand finder never found the small hand in the full frame, so the crop never started. A raised fist in a full-body photo still draws most of the man. The next idea is to search the photo in tiles so small hands get found.
+
+![Round 3: mug, phone and small hands](docs/testing/g1.jpg)
+
+![Round 3: more mug, phone and small-hand tests](docs/testing/g2.jpg)
+
+Photos are free-to-use stock images from Pexels.
 
 **Still weak:** a small hand in a full-person photo, a hand holding a mug or phone (the hand merges with the arm or shirt, and the handle opening does not show), and curled fingers (faint lines inside the fist, not separate fingers).
 

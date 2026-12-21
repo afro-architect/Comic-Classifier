@@ -379,6 +379,23 @@ export function buildVolume(data, n, sheet) {
     for (const chain of [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]]) {
       const pts = chain.map((i) => H[i]).filter(inside);
       if (pts.length >= 2) inner.push({ pts, closed: false, len: pathLength(pts), bone: true });
+      // a short crease across the finger at each bend, so a curled finger shows its joints
+      for (let j = 1; j < chain.length - 1; j++) {
+        const a = H[chain[j - 1]];
+        const b = H[chain[j]];
+        const c = H[chain[j + 1]];
+        if (!inside(b)) continue;
+        const tx = c[0] - a[0];
+        const ty = c[1] - a[1];
+        const tl = Math.hypot(tx, ty) || 1;
+        const half = 0.22 * Math.hypot(b[0] - a[0], b[1] - a[1]) + 0.6;
+        const nx = -ty / tl;
+        const ny = tx / tl;
+        const e1 = [b[0] + nx * half, b[1] + ny * half];
+        const e2 = [b[0] - nx * half, b[1] - ny * half];
+        const bend = [b[0] + (tx / tl) * half * 0.35, b[1] + (ty / tl) * half * 0.35];
+        if (inside(e1) && inside(e2)) inner.push({ pts: [e1, bend, e2], closed: false, len: half * 2, bone: true });
+      }
     }
     // knuckle line across the base of the fingers
     const k = [5, 9, 13, 17].map((i) => H[i]).filter(inside);

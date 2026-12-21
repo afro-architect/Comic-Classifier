@@ -63,7 +63,9 @@ function handPrompt(bitmap) {
     return null;
   }
   if (!r || !r.landmarks || !r.landmarks.length) return null;
-  const all = r.landmarks.map((L) => ({ L, b: boxOf(L) })).map((h) => ({ ...h, a: (h.b.x1 - h.b.x0) * (h.b.y1 - h.b.y0) }));
+  // low-confidence detections are often a sleeve or a face, not a hand
+  const all = r.landmarks.map((L, i) => ({ L, b: boxOf(L), score: (r.handedness && r.handedness[i] && r.handedness[i][0] && r.handedness[i][0].score) || 0 })).filter((h) => h.score >= 0.55).map((h) => ({ ...h, a: (h.b.x1 - h.b.x0) * (h.b.y1 - h.b.y0) }));
+  if (!all.length) return null;
   const biggest = Math.max(...all.map((h) => h.a));
   // keep the hands that are a fair size next to the biggest one; ignore tiny far-off ones
   const picked = all.filter((h) => h.a >= 0.25 * biggest).sort((p, q) => q.a - p.a).slice(0, 2);
