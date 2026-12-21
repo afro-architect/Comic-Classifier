@@ -1,3 +1,4 @@
+import { lagNote } from '../ml/lag.js';
 import React, { useMemo } from 'react';
 import { mergePrims } from '../artist/ink.js';
 import { InkFrame } from './hand.jsx';
@@ -59,8 +60,8 @@ export function PanelSkeleton() {
 }
 
 const EDGE = ['watching', 'cutout'];
-const DETAIL = ['fingers', 'depth', 'drawing'];
-const STEPS = ['watching', 'cutout', 'fingers', 'depth', 'drawing', 'ready'];
+const DETAIL = ['fingers', 'held', 'depth', 'drawing'];
+const STEPS = ['watching', 'cutout', 'fingers', 'held', 'depth', 'drawing', 'ready'];
 
 const TIPS = [
   'Hold one object steady for a second and I will study it, then trace it.',
@@ -119,7 +120,8 @@ export function AnalysisStrip({ panelIndex = null }) {
     color = '#b8322a';
     pulse = true;
   } else if (DETAIL.includes(a.stage)) {
-    text = `Adding the little details · ${secs.toFixed(1)}s`;
+    text = a.stage === 'held' ? `Checking what your hand is holding · ${secs.toFixed(1)}s` : `Adding the little details · ${secs.toFixed(1)}s`;
+    sub = lagNote();
     color = '#b8322a';
     pulse = true;
   } else if (a.stage === 'ready') {

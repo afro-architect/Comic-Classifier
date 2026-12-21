@@ -4,8 +4,23 @@
  */
 let seg = null;
 let hands = null;
+let mod = null;
+let vision = null;
+let objectsTried = false;
+let objects = null; // object finder (80 everyday classes), used to find a mug or phone held in a hand
 let faces = null; // face finder, used only to keep faces and hair out of a hand's cutout // MediaPipe hand landmarker: finds hands anywhere in the frame, with 21 joints each
 const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+// the object finder (about 14 MB) loads only when the person has it switched on
+async function loadObjects() {
+  if (objects || objectsTried || !mod) return;
+  objectsTried = true;
+  try {
+    objects = await mod.ObjectDetector.createFromOptions(vision, { baseOptions: { modelAssetPath: OBJECT_MODEL, delegate: 'CPU' }, runningMode: 'IMAGE', scoreThreshold: 0.2, maxResults: 12 });
+  } catch (e) {
+    objects = null;
+  }
+}
 
 async function init(base, model) {
   // classic worker: MediaPipe's WebAssembly loader needs importScripts, which module workers lack.
@@ -13,8 +28,8 @@ async function init(base, model) {
   const code = await (await fetch(`${base}/vision_bundle.cjs`)).text();
   const holder = { exports: {} };
   new Function('exports', 'module', code)(holder.exports, holder);
-  const mod = holder.exports;
-  const vision = await mod.FilesetResolver.forVisionTasks(`${base}/wasm`);
+  mod = holder.exports;
+  vision = await mod.FilesetResolver.forVisionTasks(`${base}/wasm`);
   try {
     seg = await mod.InteractiveSegmenter.createFromOptions(vision, { baseOptions: { modelAssetPath: model, delegate: 'CPU' } });
   } catch (e) {
@@ -40,6 +55,7 @@ async function init(base, model) {
 
 const POS = [0, 1, 2, 5, 9, 13, 17, 4, 8, 12, 16, 20, 3, 6, 10, 14, 18];
 
+const OBJECT_MODEL = 'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float32/1/efficientdet_lite0.tflite';
 const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite';
 
 const boxOf = (L) => {
@@ -54,7 +70,7 @@ const inBox = (p, b, pad) => p.x > b.x0 - pad && p.x < b.x1 + pad && p.y > b.y0 
  * a ring around each hand, and the middle and top of any face, are negatives (so a hand held
  * to a cheek or forehead does not pull the face or hair into the cutout).
  */
-function handPrompt(bitmap) {
+function handPrompt(bitmap, wantObjects) {
   if (!hands) return null;
   let r;
   try {
@@ -101,10 +117,26 @@ function handPrompt(bitmap) {
       /* no face check: the hand ring still applies */
     }
   }
+  const found = [];
+  if (objects && wantObjects) {
+    try {
+      const W = bitmap.width;
+      const H = bitmap.height;
+      for (const d of (objects.detect(bitmap).detections) || []) {
+        const bb = d.boundingBox;
+        const c = d.categories && d.categories[0];
+        if (!bb || !c || c.categoryName === 'person') continue;
+        found.push({ label: c.categoryName, score: c.score, box: [bb.originX / W, bb.originY / H, (bb.originX + bb.width) / W, (bb.originY + bb.height) / H] });
+      }
+    } catch (e) {
+      /* no object check */
+    }
+  }
   return {
     positives: picked.flatMap((h) => POS.map((i) => ({ x: h.L[i].x, y: h.L[i].y }))),
     negatives,
     joints: picked.map((h) => h.L.map((q) => [q.x, q.y])),
+    objects: found,
   };
 }
 
@@ -129,9 +161,11 @@ self.onmessage = async (ev) => {
       return;
     }
     let joints = null;
+    let objList = null;
     let guided = null;
     if (m.type === 'frame') {
-      guided = handPrompt(m.bitmap);
+      if (m.findObjects) await loadObjects();
+      guided = handPrompt(m.bitmap, !!m.findObjects);
       seg.setImage(m.bitmap);
       if (m.bitmap.close) m.bitmap.close();
     }
@@ -140,11 +174,11 @@ self.onmessage = async (ev) => {
       out = run(guided.positives, guided.negatives, true);
       let a = 0;
       for (let i = 0; i < out.raw.length; i++) if (out.raw[i] > 0.5) a++;
-      if (a > 0.01 * out.raw.length) joints = guided.joints;
+      if (a > 0.01 * out.raw.length) { joints = guided.joints; objList = guided.objects; }
       else out = null;
     }
-    if (!out) out = run(m.positives || [], m.negatives || [], false);
-    self.postMessage({ id: m.id, joints, ...out }, [out.raw.buffer]);
+    if (!out) out = run(m.positives || [], m.negatives || [], !!m.noCenter);
+    self.postMessage({ id: m.id, joints, objects: objList, ...out }, [out.raw.buffer]);
   } catch (e) {
     if (m.type === 'init') self.postMessage({ type: 'failed', error: String(e && e.stack ? e.stack : e) });
     else self.postMessage({ id: m.id, error: String(e) });

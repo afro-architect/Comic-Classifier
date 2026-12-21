@@ -474,6 +474,30 @@ export function buildVolume(data, n, sheet) {
         if (pts.filter(inside).length >= 3) inner.push({ pts, closed: false, len: pathLength(pts), bone: true, faint: !sure });
       }
     }
+    // a held object the object finder named, drawn as a simple primitive: a cylinder or a flat box
+    if (sheet.held) {
+      const o = sheet.held;
+      const cl = (q) => [Math.max(1, Math.min(n - 2, q[0])), Math.max(1, Math.min(n - 2, q[1]))];
+      const ax = o.horizontal ? [1, 0] : o.u;
+      const bx = o.horizontal ? [0, 1] : o.v;
+      if (o.kind === 'round') {
+        const hx = ax[0] * o.a, hy = ax[1] * o.a, rr = o.b;
+        const ell = (cx, cy) => {
+          const out = [];
+          for (let k = 0; k <= 24; k++) {
+            const t = (k / 24) * Math.PI * 2;
+            out.push(cl([cx + bx[0] * Math.cos(t) * rr + ax[0] * Math.sin(t) * rr * 0.3, cy + bx[1] * Math.cos(t) * rr + ax[1] * Math.sin(t) * rr * 0.3]));
+          }
+          return out;
+        };
+        const side = (sg) => [cl([o.c[0] + hx + bx[0] * rr * sg, o.c[1] + hy + bx[1] * rr * sg]), cl([o.c[0] - hx + bx[0] * rr * sg, o.c[1] - hy + bx[1] * rr * sg])];
+        for (const pts of [ell(o.c[0] + hx, o.c[1] + hy), ell(o.c[0] - hx, o.c[1] - hy), side(1), side(-1)]) inner.push({ pts, closed: false, len: pathLength(pts), bone: true });
+      } else {
+        const cor = (s1, s2) => cl([o.c[0] + ax[0] * o.a * s1 + bx[0] * o.b * s2, o.c[1] + ax[1] * o.a * s1 + bx[1] * o.b * s2]);
+        const box = [cor(1, 1), cor(1, -1), cor(-1, -1), cor(-1, 1), cor(1, 1)];
+        inner.push({ pts: box, closed: false, len: pathLength(box), bone: true });
+      }
+    }
     // knuckle line across the base of the fingers
     const k = [5, 9, 13, 17].map((i) => H[i]).filter(inside);
     if (k.length >= 3) inner.push({ pts: k, closed: false, len: pathLength(k), bone: true });

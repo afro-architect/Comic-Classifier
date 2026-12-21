@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { HandButton, HandInput, HandSlider, HandToggle, InkFrame, useSize, InkX } from './hand.jsx';
 import { constructionOn, setConstructionOn, detailPx, setDetailPx } from '../ml/forms.js';
 import { unknownEnabled, setUnknownEnabled } from '../ml/unknown.js';
-import { segmentEnabled, setSegmentEnabled, segmentStatus } from '../ml/segment.js';
+import { segmentEnabled, setSegmentEnabled, segmentStatus, objectsEnabled, setObjectsEnabled } from '../ml/segment.js';
+import { owlEnabled, setOwlEnabled, owlStatus } from '../ml/owl.js';
 import { depthEnabled, setDepthEnabled, depthStatus } from '../ml/depth.js';
 
 const STATE_TEXT = { idle: 'not loaded yet', loading: 'downloading the model…', ready: 'ready', failed: 'could not load, using the plain method' };
@@ -15,6 +16,8 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const [flagUnsure, setFlagUnsure] = useState(() => unknownEnabled());
   const [detail, setDetail] = useState(() => detailPx());
   const [cutout, setCutout] = useState(() => segmentEnabled());
+  const [objs, setObjs] = useState(() => objectsEnabled());
+  const [owl, setOwl] = useState(() => owlEnabled());
   const [depth, setDepth] = useState(() => depthEnabled());
 
   useEffect(() => {
@@ -45,6 +48,16 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const setAiCutout = (v) => {
     setCutout(v);
     setSegmentEnabled(v);
+  };
+
+  const setFindObjects = (v) => {
+    setObjs(v);
+    setObjectsEnabled(v);
+  };
+
+  const setLookAny = (v) => {
+    setOwl(v);
+    setOwlEnabled(v);
   };
 
   const setAiDepth = (v) => {
@@ -179,6 +192,20 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
                 onChange={setAiCutout}
                 label="AI cutout for outlines"
                 hint={`Separates the object in the middle of the frame from its background and your hand. Downloads about 30 MB the first time, then works offline. Status: ${STATE_TEXT[segmentStatus()]}. Applies to new panels.`}
+              />
+              <HandToggle
+                seed="objects"
+                checked={objs}
+                onChange={setFindObjects}
+                label="Find cups, phones and books in a hand"
+                hint="When a hand grips something, names it and draws it as a cylinder or box with the hand. Needs the AI cutout. Downloads about 14 MB the first time, then works offline. Still work in progress: it can miss dark objects and objects hidden by the hand. Applies to new panels."
+              />
+              <HandToggle
+                seed="owl"
+                checked={owl}
+                onChange={setLookAny}
+                label="Look for anything (white cane, wheelchair, mug)"
+                hint={`Asks a larger model to find named things such as a white cane, crutch or wheelchair in the photo. Off by default. Downloads about 155 MB the first time, then works offline, and each panel takes a few seconds longer. Work in progress: scores are low, so it can miss a cane or see one that is not there. Status: ${STATE_TEXT[owlStatus()]}. Applies to new panels.`}
               />
               <HandToggle
                 seed="depth"

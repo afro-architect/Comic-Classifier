@@ -28,11 +28,35 @@ let status = 'idle'; // idle | loading | ready | failed
 let loading = null;
 let failures = 0;
 let pinned = false;
+let lastObjects = null;
 let lastJoints = null; // for each hand followed, 21 joints (0..1 across the frame) when the cutout was guided by a detected hand
 
 /** Joints of the hand the last cutout followed, scaled to an n x n grid, or null. */
+/** Everyday objects the object finder saw with the last hand cutout: {label, score, box:[x0,y0,x1,y1]} in n x n grid units. */
+export function handObjects(n) {
+  return lastObjects ? lastObjects.map((o) => ({ ...o, box: o.box.map((v) => v * n) })) : [];
+}
+
 export function handJoints(n) {
   return lastJoints ? lastJoints.map((H) => H.map(([x, y]) => [x * n, y * n])) : null;
+}
+
+let findObjects = true;
+try {
+  findObjects = typeof localStorage === 'undefined' || localStorage.getItem('cc.objects') !== 'off';
+} catch (e) {
+  findObjects = true;
+}
+export function objectsEnabled() {
+  return findObjects;
+}
+export function setObjectsEnabled(v) {
+  findObjects = !!v;
+  try {
+    localStorage.setItem('cc.objects', v ? 'on' : 'off');
+  } catch (e) {
+    /* storage blocked: the setting still holds for this session */
+  }
 }
 
 export function segmentEnabled() {
@@ -140,7 +164,7 @@ function ask(msg, transfer, n) {
         return;
       }
       failures = 0;
-      if (m.id !== undefined && msg.type === 'frame') lastJoints = m.joints || null;
+      if (m.id !== undefined && msg.type === 'frame') { lastJoints = m.joints || null; lastObjects = m.joints ? m.objects || [] : null; }
       resolve(toSoft(m.w, m.h, m.raw, n));
     });
     try {
@@ -162,7 +186,7 @@ export async function segmentFrame(src, n) {
   try {
     const bitmap = await createImageBitmap(src);
     pinned = false;
-    const out = await ask({ type: 'frame', bitmap, positives: [], negatives: [] }, [bitmap], n);
+    const out = await ask({ type: 'frame', findObjects, bitmap, positives: [], negatives: [] }, [bitmap], n);
     pinned = !!out;
     return out;
   } catch (e) {
@@ -172,6 +196,12 @@ export async function segmentFrame(src, n) {
 }
 
 /** Segment the same pinned image again with extra points (fingers) and cut-away points (an arm). */
+/** Ask what is at some points, without the centre-point default. Only after a frame was cut out. */
+export async function segmentProbe(n, positives, negatives) {
+  if (!enabled || status !== 'ready' || !worker || !pinned) return null;
+  return ask({ type: 'more', noCenter: true, positives: positives || [], negatives: negatives || [] }, [], n);
+}
+
 export async function segmentMore(n, positives, negatives) {
   if (!enabled || status !== 'ready' || !worker || !pinned) return null;
   return ask({ type: 'more', positives: positives || [], negatives: negatives || [] }, [], n);

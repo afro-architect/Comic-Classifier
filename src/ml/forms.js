@@ -20,7 +20,9 @@
 import { buildVolume } from './volume.js';
 import { fitCsg, fitComponent, formHeightAt } from './fit.js';
 import { buildLayers } from './layers.js';
-import { segmentEnabled, segmentStatus, segmentFrame, segmentMore, handJoints, preloadSegmenter } from './segment.js';
+import { pickHeld, probePoints, shapeHeld } from './held.js';
+import { segmentEnabled, segmentStatus, segmentFrame, segmentMore, segmentProbe, handJoints, handObjects, preloadSegmenter } from './segment.js';
+import { owlEnabled, owlFind } from './owl.js';
 import { depthEnabled, depthRelief, depthScene, feedDepth } from './depth.js';
 import { grabHires } from '../lib/frameSource.js';
 
@@ -701,6 +703,34 @@ function* enrichSteps(ctx, pic) {
       }
     }
     if (soft) {
+      let held = null;
+      if (joints && joints.length) {
+        // is the hand touching an object the object finder named (a cup, a phone, a book)?
+        let objs = handObjects(res.n);
+        if (owlEnabled()) {
+          // the "look for anything" model, asked for canes, wheelchairs and everyday things by name
+          const more = yield { stage: 'held', run: () => owlFind(pic, res.n) };
+          if (more && more.length) objs = objs.concat(more);
+        }
+        for (const H of joints.slice(0, 2)) {
+          const cand = pickHeld(H, res.n, objs);
+          if (!cand) continue;
+          const { pos, neg } = probePoints(cand, H, res.n);
+          const probe = yield { stage: 'held', run: () => segmentProbe(res.n, pos, neg) };
+          held = shapeHeld(cand, res.n, probe ? probe : null, soft);
+          // the object joins the cutout, so it is drawn with the hand
+          const N = res.n;
+          const merged = new Float32Array(soft);
+          if (held.from === 'cutout' && probe) {
+            for (let i = 0; i < N * N; i++) if (probe[i] > 0.5) merged[i] = Math.max(merged[i], 1);
+          } else {
+            const [x0, y0, x1, y1] = cand.box;
+            for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(N - 1, Math.ceil(y1)); y++) for (let x = Math.max(0, Math.floor(x0)); x <= Math.min(N - 1, Math.ceil(x1)); x++) merged[y * N + x] = 1;
+          }
+          soft = merged;
+          break;
+        }
+      }
       // a detected hand already guided the cutout; the finger-point refinement is for the centre-point method
       const pts = joints ? { positive: [], negative: [] } : refinePoints(res.cmask, soft, res.n);
       if (pts.positive.length || pts.negative.length) {
@@ -713,7 +743,10 @@ function* enrichSteps(ctx, pic) {
         res = again;
         ctx.res = res;
       }
-      if (joints) res.hand = joints;
+      if (joints) {
+        res.hand = joints;
+        res.held = held;
+      }
     }
   }
   if (depthEnabled() && !res.depth) {
