@@ -74,7 +74,11 @@ Round 1 drawings from the same photos.
 
 Round 2: fixes and remaining failures side by side.
 
-**Round 3 (curled fingers, mug and phone, small hands):** each finger now gets a faint bone line and short crease marks at the knuckles, so a fist shows a little structure. It is a modest gain, not separate fingers. For a hand holding a mug or phone, one fix (pushing the cutout away from the forearm) made the mug photo worse, so we removed it; the hand still merges with the arm or shirt. For small hands, we tried re-running the cutout on a close crop around the hand, but in the test photos the hand finder never found the small hand in the full frame, so the crop never started. A raised fist in a full-body photo still draws most of the man. The next idea is to search the photo in tiles so small hands get found.
+**Round 3 (curled fingers, mug and phone, small hands):** each finger gets a faint bone line and short crease marks at the knuckles. A finger whose tip has folded back toward the wrist is treated as curled (a geometry rule, so it does not depend on skin colour) and drawn as a rounded loop, like a short cylinder bent at its joints. A line between two neighbouring curled fingers is nudged onto a real shadow when there is a dip in brightness measured against that hand's own light and dark range; if there is no clear dip, the line is drawn lighter to show it is a guess. On the two thumbs-up photos the fist now shows stacked finger shapes. Open palms, and the dark hands in warm low light, were rechecked and did not pick up stray loops. Across 25 darker-skin photos, the full set is below. For a hand holding a mug or phone, one fix (pushing the cutout away from the forearm) made the mug photo worse, so we removed it; the hand still merges with the arm or shirt. For small hands, we tried re-running the cutout on a close crop around the hand, but in the test photos the hand finder never found the small hand in the full frame, so the crop never started. A raised fist in a full-body photo still draws most of the man. The next idea is to search the photo in tiles so small hands get found.
+
+![Round 3: all 25 darker-skin test photos, photo then drawing](docs/testing/round3_all.jpg)
+
+Round 3 on all 25 photos. Weak: the full-body raised fist draws the whole man, the phone-to-ear photos draw a blob, and small hands in group or full-person photos are not found.
 
 ![Round 3: mug, phone and small hands](docs/testing/g1.jpg)
 

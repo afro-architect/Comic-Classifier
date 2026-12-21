@@ -165,7 +165,7 @@ export function drawSeen(vol, rng, view) {
   for (const l of vol.inner) {
     const pts = l.pts.map(toP);
     if (pts.length < 3) continue;
-    out.push(...stroke(smooth(pts, 1, l.closed), { width: l.bone ? 1.7 : 1.1, rng, wob: 0.5, taperIn: 0.2, taperOut: 0.3, step: 4, opacity: l.bone ? 0.9 : 0.75 }));
+    out.push(...stroke(smooth(pts, 1, l.closed), { width: l.bone ? 1.7 : 1.1, rng, wob: 0.5, taperIn: 0.2, taperOut: 0.3, step: 4, opacity: l.faint ? 0.45 : l.bone ? 0.9 : 0.75 }));
   }
 
   /* silhouette and holes: the biggest loop is the heavy outer line */

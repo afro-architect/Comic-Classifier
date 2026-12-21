@@ -397,6 +397,83 @@ export function buildVolume(data, n, sheet) {
         if (inside(e1) && inside(e2)) inner.push({ pts: [e1, bend, e2], closed: false, len: half * 2, bone: true });
       }
     }
+    // curled fingers: each one is a short cylinder bent at its joints, drawn as a rounded loop,
+    // with a separating line between neighbours that is nudged onto a real shadow when there is one
+    {
+      const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const W = H[0];
+      const palm = d(H[0], H[9]) || 1;
+      const curled = [];
+      for (const base of [5, 9, 13, 17]) {
+        const mcp = H[base], pip = H[base + 1], dip = H[base + 2], tip = H[base + 3];
+        // geometry only (no colour): the tip has folded back toward the wrist
+        const folded = d(tip, W) < d(pip, W) * 1.02 || d(tip, W) < palm * 0.95;
+        curled.push(folded ? base : null);
+      }
+      // brightness range of this hand, so a dark hand in dim light is judged against itself
+      const vals = [];
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (seen[y * n + x]) vals.push(sm[y * n + x]);
+      vals.sort((a, b) => a - b);
+      const rlo = vals[Math.floor(vals.length * 0.05)] || 0;
+      const rhi = vals[Math.floor(vals.length * 0.95)] || 1;
+      const rng = Math.max(1e-6, rhi - rlo);
+      const at = (q) => {
+        const ix = Math.max(0, Math.min(n - 1, Math.round(q[0])));
+        const iy = Math.max(0, Math.min(n - 1, Math.round(q[1])));
+        return (sm[iy * n + ix] - rlo) / rng;
+      };
+      const wid = (Math.hypot(H[5][0] - H[17][0], H[5][1] - H[17][1]) / 3) * 0.5;
+      for (let i = 0; i < 4; i++) {
+        const base = curled[i];
+        if (base === null) continue;
+        const chain = [H[base], H[base + 1], H[base + 2], H[base + 3]];
+        const left = [];
+        const right = [];
+        for (let j = 0; j < chain.length; j++) {
+          const a = chain[Math.max(0, j - 1)];
+          const c = chain[Math.min(chain.length - 1, j + 1)];
+          const tl = d(a, c) || 1;
+          const nx = -(c[1] - a[1]) / tl;
+          const ny = (c[0] - a[0]) / tl;
+          const w = wid * (1 - j * 0.12);
+          left.push([chain[j][0] + nx * w, chain[j][1] + ny * w]);
+          right.push([chain[j][0] - nx * w, chain[j][1] - ny * w]);
+        }
+        const tipEnd = chain[3];
+        const cap = [(left[3][0] + right[3][0]) / 2 + (tipEnd[0] - chain[2][0]) * 0.25, (left[3][1] + right[3][1]) / 2 + (tipEnd[1] - chain[2][1]) * 0.25];
+        const loop = [...left, cap, ...right.reverse()];
+        const ok = loop.filter(inside).length >= loop.length - 2;
+        if (ok) inner.push({ pts: loop, closed: false, len: pathLength(loop), bone: true });
+      }
+      // separating lines between neighbouring curled fingers
+      for (let i = 0; i < 3; i++) {
+        if (curled[i] === null || curled[i + 1] === null) continue;
+        const A = [curled[i], curled[i + 1]];
+        const line = [0, 1, 2, 3].map((j) => [(H[A[0] + j][0] + H[A[1] + j][0]) / 2, (H[A[0] + j][1] + H[A[1] + j][1]) / 2]);
+        // shift each point sideways to the darkest spot nearby; keep the shift if it is a real dip
+        let dipSum = 0;
+        const moved = line.map((q, j) => {
+          const a = line[Math.max(0, j - 1)];
+          const c = line[Math.min(3, j + 1)];
+          const tl = d(a, c) || 1;
+          const nx = -(c[1] - a[1]) / tl;
+          const ny = (c[0] - a[0]) / tl;
+          let best = q;
+          let bv = at(q);
+          const base = bv;
+          for (let o = -wid * 0.5; o <= wid * 0.5; o += 0.5) {
+            const t = [q[0] + nx * o, q[1] + ny * o];
+            const v = at(t);
+            if (v < bv) { bv = v; best = t; }
+          }
+          dipSum += base - bv;
+          return best;
+        });
+        const sure = dipSum / 4 > 0.06;
+        const pts = sure ? moved : line;
+        if (pts.filter(inside).length >= 3) inner.push({ pts, closed: false, len: pathLength(pts), bone: true, faint: !sure });
+      }
+    }
     // knuckle line across the base of the fingers
     const k = [5, 9, 13, 17].map((i) => H[i]).filter(inside);
     if (k.length >= 3) inner.push({ pts: k, closed: false, len: pathLength(k), bone: true });
