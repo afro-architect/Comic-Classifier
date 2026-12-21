@@ -135,7 +135,7 @@ Images: `docs/testing/round9_all.jpg` (all 25) and `docs/testing/round9_held.jpg
 - Live on the site (pushed): the object finder, the opt-in look-for-anything mode, lag warnings, bold cylinder drawing, and the similarity-weighted vote for naming (commit d1c32e1).
 - Local only, not pushed: README notes for the darker-skin retrain tests.
 - Open problems, in order: (1) mugs held in a hand still draw as a fist or block and are easily named thumbs up, because the hand dominates the match; (2) the vote follows sample counts, so the mug and thumbs-up classes need equal, varied, darker-skin samples; (3) a mug alone, off-centre, has always drawn as a rounded block, not a regression; (4) a tiny or distant hand is not refused, it is just guessed.
-- In progress: testing mugs alone (six new photos: black cup, white mug on a stool, black mug, mug by a window, steaming mug, plus the earlier wooden-table mug) and thumbs up alone (four photos) against a model trained on 14 photos. Results are not in yet.
+- Uncombined test (same small model, 14 training photos, stock photos): thumbs up alone 4 of 4 named thumbs up (0.91 to 1.00); mug alone 6 of 7 named mug (0.81 to 1.00, four at 1.00). The miss was a black cup on a dark table, low contrast and small in a wide frame, named thumbs up at 0.62 (mug 0.38). So the weak spots are a mug held in a hand and dark objects on dark surfaces.
 - To do on your side: clear saved samples on the live site and recapture 8 to 10 per class, mugs held and alone, then tell us what the comic book shows.
 - Not yet tested: real phones and laptops, your students, assistive tech on real users, a labelled skin-tone range. Everything above is stock photos checked by eye.
 
