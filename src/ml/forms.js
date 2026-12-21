@@ -308,7 +308,7 @@ function sigOf(res) {
 /* ------------------------------------------------------------------ */
 
 /** `softIn` (optional): n x n foreground confidence from the AI cutout. */
-export function extractFromRGBA(data, n = W, softIn = null) {
+export function extractFromRGBA(data, n = W, softIn = null, minFrac = 0.03) {
   const N = n * n;
   let soft = softIn;
 
@@ -391,7 +391,7 @@ export function extractFromRGBA(data, n = W, softIn = null) {
         a++;
       }
     }
-    if (a >= 0.03 * N && a <= 0.8 * N) {
+    if (a >= minFrac * N && a <= 0.8 * N) {
       mask = sg;
       // the cutout tends to fill handle loops and the mouth of a mug; the colour mask still
       // shows them as enclosed background, so cut those openings back out
@@ -408,7 +408,7 @@ export function extractFromRGBA(data, n = W, softIn = null) {
   }
 
   const { comps } = label(mask, n);
-  const minArea = 0.03 * N;
+  const minArea = minFrac * N;
   const mid = n / 2;
   let main = null;
   let bestScore = 0;
@@ -704,6 +704,7 @@ function* enrichSteps(ctx, pic) {
     }
     if (soft) {
       let held = null;
+      let heldObj = null;
       if (joints && joints.length) {
         // is the hand touching an object the object finder named (a cup, a phone, a book)?
         let objs = handObjects(res.n);
@@ -734,6 +735,13 @@ function* enrichSteps(ctx, pic) {
             for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(N - 1, Math.ceil(y1)); y++) for (let x = Math.max(0, Math.floor(x0)); x <= Math.min(N - 1, Math.ceil(x1)); x++) merged[y * N + x] = 1;
           }
           soft = merged;
+          if (held.from === 'cutout' && probe) {
+            const om = new Float32Array(N * N);
+            for (let i = 0; i < N * N; i++) om[i] = probe[i] > 0.5 ? 1 : 0;
+            heldObj = { mask: om };
+            // the hand's own mask must not contain the object
+            for (let i = 0; i < N * N; i++) if (om[i]) soft[i] = 0;
+          }
           break;
         }
       }
@@ -746,12 +754,26 @@ function* enrichSteps(ctx, pic) {
       yield 'fingers';
       const again = extractFromRGBA(res.data, res.n, soft);
       if (again && again.seen) {
+        // a held object with its own clean outline is fitted on its own (cylinder, handle opening),
+        // then joined to the hand, so the hand does not swallow it
+        if (heldObj && again.forms) {
+          try {
+            const objRes = extractFromRGBA(res.data, res.n, heldObj.mask, 0.01);
+            if (objRes && objRes.seen && objRes.forms && objRes.forms.length && objRes.source === 'live') {
+              for (let i = 0; i < again.seen.length; i++) if (objRes.seen[i]) again.seen[i] = 1;
+              again.forms = objRes.forms.concat(again.forms).slice(0, MAX_FORMS);
+              heldObj.done = true;
+            }
+          } catch (e) {
+            /* keep the hand-only drawing */
+          }
+        }
         res = again;
         ctx.res = res;
       }
       if (joints) {
         res.hand = joints;
-        res.held = held;
+        res.held = held && heldObj && heldObj.done ? { ...held, composed: true } : held;
       }
     }
   }

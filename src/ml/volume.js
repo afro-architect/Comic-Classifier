@@ -475,7 +475,7 @@ export function buildVolume(data, n, sheet) {
       }
     }
     // a held object the object finder named, drawn as a simple primitive: a cylinder or a flat box
-    if (sheet.held) {
+    if (sheet.held && !sheet.held.composed) {
       const o = sheet.held;
       const cl = (q) => [Math.max(1, Math.min(n - 2, q[0])), Math.max(1, Math.min(n - 2, q[1]))];
       const ax = o.horizontal ? [1, 0] : o.u;

@@ -111,6 +111,7 @@ export function embed(source) {
 /* ------------------------------------------------------------------ */
 
 let knn = null;
+let knnSamples = []; // { id, v (unit-length features) } for the similarity-weighted vote
 
 export function getKnn() {
   if (!knn) knn = knnClassifier.create();
@@ -118,6 +119,38 @@ export function getKnn() {
 }
 
 /** Rebuild the KNN dataset from the class list (id -> Float32Array[]). */
+function unitVec(a) {
+  let n = 0;
+  for (let i = 0; i < a.length; i++) n += a[i] * a[i];
+  n = Math.sqrt(n) || 1;
+  const o = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) o[i] = a[i] / n;
+  return o;
+}
+
+/** Vote of the closest samples, each counting more the more alike it is (so one near match outweighs several far ones). */
+function weightedVotes(emb, k = 5, sharp = 12) {
+  if (!knnSamples.length) return null;
+  const q = unitVec(emb.subarray(0, featDim));
+  const sims = knnSamples.map((s) => {
+    let d = 0;
+    for (let i = 0; i < q.length; i++) d += q[i] * s.v[i];
+    return { id: s.id, d };
+  });
+  sims.sort((a, b) => b.d - a.d);
+  const top = sims.slice(0, k);
+  const best = top[0].d;
+  const conf = {};
+  let tot = 0;
+  for (const t of top) {
+    const w = Math.exp((t.d - best) * sharp);
+    conf[t.id] = (conf[t.id] || 0) + w;
+    tot += w;
+  }
+  for (const id of Object.keys(conf)) conf[id] /= tot;
+  return conf;
+}
+
 export function syncKnn(classes) {
   bank = buildBank(classes, featDim);
   const k = getKnn();
@@ -125,8 +158,10 @@ export function syncKnn(classes) {
   Object.values(prev).forEach((t) => t.dispose());
   k.clearAllClasses();
   const dataset = {};
+  knnSamples = [];
   for (const c of classes) {
     if (!c.samples.length) continue;
+    for (const s of c.samples) knnSamples.push({ id: c.id, v: unitVec(s.emb.subarray(0, featDim)) });
     const flat = new Float32Array(c.samples.length * featDim);
     c.samples.forEach((s, i) => flat.set(s.emb.subarray(0, featDim), i * featDim));
     dataset[c.id] = tf.tensor2d(flat, [c.samples.length, featDim]);
@@ -141,7 +176,16 @@ export async function knnPredict(emb, k = 3) {
   const t = tf.tensor(emb.subarray(0, featDim), [featDim]);
   try {
     const res = await kn.predictClass(t, k);
-    if (res) res.confidences = flagUnknown(emb, res.confidences);
+    if (res) {
+      const wv = weightedVotes(emb);
+      if (wv) {
+        const all = {};
+        for (const id of Object.keys(res.confidences)) all[id] = wv[id] || 0;
+        res.confidences = all;
+        res.label = Object.keys(all).reduce((a, b) => (all[b] > all[a] ? b : a));
+      }
+      res.confidences = flagUnknown(emb, res.confidences);
+    }
     return res; // { label, classIndex, confidences }
   } finally {
     t.dispose();
