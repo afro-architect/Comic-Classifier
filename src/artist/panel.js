@@ -307,6 +307,6 @@ export function buildPanel(input) {
     rotation,
     prims,
     texts,
-    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex, forms: sheet.forms, seen: !!seen, unsure, reason },
+    meta: { label, confidence, motif: motifKey, noun: motifNoun(label), pose, confused, caption, bubble, band: gen.band, panelIndex, forms: sheet.forms, sheet: sheet.source === 'fallback' ? undefined : sheet, seen: !!seen, unsure, reason },
   };
 }

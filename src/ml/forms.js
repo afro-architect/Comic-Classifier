@@ -974,7 +974,10 @@ export function resolveForms(input) {
     if (cache.size > 60) cache.delete(cache.keys().next().value);
     return snap;
   }
-  return cache.get(key) || FALLBACK;
+  // input.sheet is the copy saved with the panel, so drawings survive a reload
+  const saved = cache.get(key) || input.sheet;
+  if (saved) return saved;
+  return FALLBACK;
 }
 
 let construction = true;

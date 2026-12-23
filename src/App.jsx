@@ -206,7 +206,8 @@ export default function App() {
           setRestored(true);
         }
         if (saved.entries?.length) {
-          setEntries(saved.entries);
+          // panels saved by older versions called "not sure" frames "unnamed"
+          setEntries(saved.entries.map((e) => (e.label === 'unnamed' && e.confidence === 0.97 ? { ...e, label: 'unsure', unsure: true } : e)));
           panelCounter.current = Math.max(...saved.entries.map((e) => e.panelIndex)) + 1;
           historyRef.current = saved.entries.map((e) => e.label);
         }
@@ -241,6 +242,7 @@ export default function App() {
               unsure: e.unsure,
               reason: e.reason,
               subject: e.subject,
+              sheet: e.sheet,
               confidence: e.confidence,
               allScores: e.allScores,
               panelIndex: e.panelIndex,
@@ -430,6 +432,7 @@ export default function App() {
         subject: seen.look?.by || null,
       };
       const built = buildPanel(entry);
+      entry.sheet = built.meta.sheet;
       setPanel(built);
       if (seen.look && testLogOn()) {
         let drawing = null;

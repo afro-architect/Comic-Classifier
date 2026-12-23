@@ -389,3 +389,17 @@ MIT licensed.
 Nothing was named wrong in either method. With other people's samples, the held mug did worse after cropping (7 of 11, was 9). These rules were tuned on these frames, so they are not a fair test of new ones.
 
 Updated results for the first pass's images: four photos 4 of 4; busy scenes (made up) 26 of 37 named, 2 wrong; thumbs-up in rooms 18 of 18; cups alone 36 of 37. These replace the "Cropped" column above.
+
+### Round 12: busy evening GIF, and panels that lost their drawings
+
+**Test images.** A 9-frame phone GIF not used to tune anything: a darker-skin hand giving thumbs-up (4) and holding a black mug (5), over a laptop, DJ controller, lamp and coffee table. Also a 33-panel comic book exported from the phone.
+
+| Named correctly, of 9 | Whole frame | Cropped |
+| --- | --- | --- |
+| Samples are other people's photos | 2 | 8 |
+| Samples are the earlier 27-frame GIF | 4 | 6 |
+| Both together | 9 | 9 |
+
+Nothing was named wrong. These are offline runs of the app's models, not the phone.
+
+**What failed.** Panels 1 to 21 of the comic book all showed the same blob, labelled "unnamed". Drawings were only held in memory, so a reload replaced them with a placeholder, and older versions labelled "not sure" frames "unnamed". **Fix.** Each panel now saves its drawing data, and old "unnamed" panels read "unsure". Drawings already lost cannot be recovered. Several drawings in panels 22 to 33 are still rough or broken; that is not fixed.

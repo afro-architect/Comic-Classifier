@@ -11,6 +11,10 @@ import { handRect, mergePrims, P, stroke } from '../artist/ink.js';
 export function rebuildPanel(entry) {
   return buildPanel({
     label: entry.label,
+    unsure: entry.unsure,
+    reason: entry.reason,
+    subject: entry.subject,
+    sheet: entry.sheet,
     confidence: entry.confidence,
     allScores: entry.allScores || [],
     panelIndex: entry.panelIndex,
