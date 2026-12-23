@@ -1,7 +1,7 @@
 /**
  * locate.js - crop the frame to what is being shown before the classifier reads it.
  */
-import { pickSubject } from './subject.js';
+import { findSubject } from './subject.js';
 
 let worker = null;
 let loading = null;
@@ -60,21 +60,17 @@ async function detect(canvas) {
 /** square: a square canvas of the frame. Resolves to { box, by } (fractions) or null. */
 export async function locate(square) {
   if (!ready) return null;
-  let seen = await detect(square);
-  if (!seen) return null;
-  let found = pickSubject(seen.hands, seen.objects);
-  if (found) return found;
-  // small or far-off subjects: look again at the middle of the frame, enlarged
-  const z = document.createElement('canvas');
-  z.width = square.width;
-  z.height = square.height;
   const s = square.width;
-  z.getContext('2d').drawImage(square, 0.15 * s, 0.15 * s, 0.7 * s, 0.7 * s, 0, 0, s, s);
-  seen = await detect(z);
-  if (!seen) return null;
-  const back = (o) => ({ ...o, box: o.box.map((v) => 0.15 + 0.7 * v) });
-  found = pickSubject(seen.hands.map(back), seen.objects.map(back));
-  return found;
+  const view = document.createElement('canvas');
+  view.width = s;
+  view.height = s;
+  const ctx = view.getContext('2d');
+  return findSubject((k) => {
+    ctx.fillStyle = '#777';
+    ctx.fillRect(0, 0, s, s);
+    ctx.drawImage(square, (s * (1 - k)) / 2, (s * (1 - k)) / 2, s * k, s * k);
+    return detect(view);
+  });
 }
 
 let recent = null; // { found, t }

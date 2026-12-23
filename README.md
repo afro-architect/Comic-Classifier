@@ -373,3 +373,19 @@ MIT licensed.
 
 **Test log.** Settings now has an opt-in log that saves the camera picture, the crop, the scores and the panel for each result and miss, on the device, and exports them as one web page.
 
+
+### Round 11, second pass: a real mug in a real hand
+
+**Test images.** 27 frames from a phone GIF (not stored in this repository): a black mug held in a darker-skin hand (11) and thumbs-up (16), in a kitchen, by a picture wall and over a dark table.
+
+**What failed first.** A hand close to the camera was missed, and the app cropped to a glass dish, an arm, a calendar or a fingertip. **Fix.** Look again with the frame shrunk, then enlarged; ignore weak object guesses when there is no hand; keep a large held mug inside the crop.
+
+| Named correctly, of 27 | Whole frame | Cropped |
+| --- | --- | --- |
+| Samples are other people's photos | 14 | 23 |
+| Samples are every other frame | 27 | 26 |
+| Samples of each gesture or mug come from other places | 24 | 24 |
+
+Nothing was named wrong in either method. With other people's samples, the held mug did worse after cropping (7 of 11, was 9). These rules were tuned on these frames, so they are not a fair test of new ones.
+
+Updated results for the first pass's images: four photos 4 of 4; busy scenes (made up) 26 of 37 named, 2 wrong; thumbs-up in rooms 18 of 18; cups alone 36 of 37. These replace the "Cropped" column above.

@@ -49,7 +49,9 @@ export function pickSubject(hands, objects, margin = 1.4) {
     const reach = grow(hand.box, 0.15);
     // whatever that hand is holding belongs in the picture too
     for (const o of things) {
-      if (o.score >= 0.25 && overlaps(reach, o.box) && area(o.box) < Math.max(0.12, 6 * area(hand.box))) box = union(box, o.box);
+      const small = area(o.box) < Math.max(0.12, 6 * area(hand.box));
+      // a mug held close fills much of the frame, so a surer find may be large
+      if (overlaps(reach, o.box) && ((o.score >= 0.25 && small) || (o.score >= 0.35 && area(o.box) < 0.6))) box = union(box, o.box);
     }
     // a much bigger, more central object elsewhere in the frame is what is being shown, not a hand off to the side
     const rival = things.find((o) => o.score >= 0.35 && !overlaps(reach, o.box) && rank2(o) > 2 * rank2(hand));
@@ -57,8 +59,41 @@ export function pickSubject(hands, objects, margin = 1.4) {
     return { box: squareAround(box, margin), by: 'hand' };
   }
   const rank = (o) => o.score * (0.3 + centrality(o.box)) * Math.sqrt(area(o.box));
-  const found = things.filter((o) => o.score >= 0.2);
+  // without a hand, a weak or off-centre guess is worse than reading the whole frame
+  const found = things.filter((o) => o.score >= 0.35 && centrality(o.box) >= 0.45);
   if (!found.length) return null;
   const best = found.reduce((a, b) => (rank(b) > rank(a) ? b : a));
   return { box: squareAround(best.box, margin), by: 'object' };
+}
+
+/**
+ * Views of the square frame to look at, as a scale about its centre: as it is,
+ * shrunk (a hand close to the camera is only found with room around it), then
+ * enlarged (small, far-off subjects).
+ */
+export const VIEWS = [1, 0.7, 0.5, 1.43];
+
+/** detect(scale) -> { hands, objects } in that view's coordinates. Resolves to { box, by } or null. */
+export async function findSubject(detect) {
+  let object = null;
+  let things = []; // objects from earlier views still compete with a hand found later
+  for (const k of VIEWS) {
+    // eslint-disable-next-line no-await-in-loop
+    const seen = await detect(k);
+    if (!seen) break;
+    const back = (o) => ({ ...o, box: o.box.map((v) => Math.max(0, Math.min(1, (v - (1 - k) / 2) / k))) });
+    things = things.concat(seen.objects.map(back));
+    // each extra view is only trusted for what it is for: shrunk views for hands close
+    // to the camera (big ones), the enlarged view for small hands wholly inside it
+    const whole = (b) => b[0] > 0.03 && b[1] > 0.03 && b[2] < 0.97 && b[3] < 0.97;
+    const hands = seen.hands.filter((h) => k <= 1 || whole(h.box)).map(back).filter((h) => k >= 1 || area(h.box) >= 0.08);
+    const found = pickSubject(hands, things);
+    if (found?.by === 'hand') return found;
+    if (found && !object) {
+      object = found;
+      // a clear object in the unaltered frame needs no second look
+      if (k === 1 && seen.objects.some((o) => o.label !== 'person' && o.score >= 0.6)) return object;
+    }
+  }
+  return object;
 }
