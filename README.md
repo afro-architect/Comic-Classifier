@@ -33,7 +33,7 @@ This tool is meant for students of color, and for Black and brown students in pa
 - Thin parts like fingers are the least reliable. Thumbs are often missed. Curled fingers in a fist draw as faint knuckle lines, not as separate fingers.
 - A hand held very close, filling the whole frame, is not found by the hand finder, so it falls back to the older, weaker method.
 - The classifier learns only from the pictures you record. If your samples show only one kind of face, hand, or skin tone, it will do worse on others. Record a mix of people and lighting.
-- We have tested mostly with a small set of stock photos on a computer, and not yet with a range of dark skin tones, lighting or students. Until we do, treat every result as unproven for any one person. Please report what you see.
+- We have tested with small sets of stock photos on a computer and with Monica's own photos and GIFs, but not yet with a measured range of dark skin tones, or with students. Until we do, treat every result as unproven for any one person. Please report what you see.
 
 ### The words you will see, in plain language
 
@@ -206,7 +206,7 @@ MobileNet v2 (`alpha=0.5`) is used purely as a **frozen feature extractor**. Eve
 
 Two heads sit on top of those embeddings:
 
-- **k-NN (default).** `@tensorflow-models/knn-classifier`, `k=3`. "Training" is just storing embeddings, so it is instant and needs no GPU — which is the right feel for a classroom demo where you retrain constantly.
+- **k-NN (default).** `@tensorflow-models/knn-classifier`, The live result is a similarity-weighted vote of the five closest samples. "Training" is just storing embeddings, so it is instant and needs no GPU — which is the right feel for a classroom demo where you retrain constantly.
 - **Dense head (advanced mode).** A `tf.sequential` model — dense 100 ReLU → dense `numClasses` softmax — fitted with adjustable epochs, batch size, and learning rate, reporting real per-epoch loss and accuracy.
 
 Embeddings live in plain `Float32Array`s in React state; tensors exist only for the duration of an inference call, which keeps TF.js memory flat across a long session. Deleting a sample rebuilds the k-NN dataset from the surviving embeddings.
@@ -215,7 +215,7 @@ The live loop runs on `requestAnimationFrame` throttled to about 5 predictions/s
 
 ### The artist agent — `src/artist/`
 
-This is the distinctive half of the project, and it is fully procedural: **no image-generation API is involved in the default path.** Panels are composed and drawn from scratch every time.
+This is the distinctive half of the project. It now draws from the camera picture (cutout, shapes, relief and hatching); the hand-authored motifs described in the table below came from the first version. It is fully procedural: **no image-generation API is involved in the default path.** Panels are composed and drawn from scratch every time.
 
 | File | Role |
 | --- | --- |
@@ -289,7 +289,7 @@ scripts/
 
 ### Session state
 
-Session state is deliberately **in-memory only** (`src/lib/storage.js` keeps the async API shape but backs it with a `Map`), so a refresh starts a clean page. `serialiseClasses` / `deserialiseClasses` are already written against the embedding format, so swapping in IndexedDB for real persistence is a small change confined to that one file.
+Classes, samples and the comic strip are saved on the device with IndexedDB, and small settings with localStorage, so a reload keeps them (`src/lib/storage.js`). If the browser blocks storage (some private windows), the app keeps them in memory until the tab closes.
 
 ---
 
@@ -313,7 +313,6 @@ Chromium-based browsers are best supported. Safari works but webcam capture is m
 
 ## Ideas for extending it
 
-- Real persistence via IndexedDB (see `storage.js` above).
 - Export/import a trained class set as JSON so a teacher can hand students a pre-trained model.
 - More motifs — each is a self-contained function in `motifs.js` drawn in unit space, so adding one is roughly 30 lines plus a keyword entry.
 - A shared mode where two people train against the same feed and their strips diverge.
@@ -326,21 +325,20 @@ This project was made by Monica Leslie with an AI agent, Perplexity Computer. Th
 
 | Role | Monica Leslie | Perplexity Computer (AI) |
 | --- | --- | --- |
-| Conceptualization | Yes: the idea, the equity purpose (a tool students of color can use, designed so their identities are included), and who it is for | No |
-| Methodology | Yes: the approach of building curled fingers from cylinder shapes with shadow lines between them, the held-object idea for mugs and phones, and the requirement to test across a range of darker skin tones and conditions | Supporting: turned those ideas into working rules and tested them |
-| Software | Directed what to build | Yes: wrote and changed the code |
-| Investigation | Chose which problems to work on and in what order | Yes: ran the tests, found and diagnosed failures |
-| Data curation | Set what the test photos should include | Yes: gathered the free-to-use stock photos |
-| Formal analysis | No | Yes: counted and compared test results |
-| Validation | Yes: reads the results, decides what counts as fixed, and checks claims against her own experience teaching in urban Title I schools | Supporting: ran repeat tests |
-| Visualization | Set the drawing style | Yes: made the test montages |
-| Writing, original draft | Directed the plain-language aim and tone | Yes: wrote the first draft of this README |
-| Writing, review and editing | Yes: reviews and corrects the README | Supporting |
-| Project administration | Yes: sets priorities and approves every change before it goes live | No |
-| Supervision | Yes | No |
-| Resources, Funding acquisition | Not applicable | Not applicable |
+| Conceptualization | The idea and first written brief; that the artist draws what the camera sees, not the class name; the equity purpose (a tool students of color can use) and who it is for | Suggested options when asked |
+| Methodology | A shape-building middle step (voxel-style primitives, adding and cutting away); curled fingers as cylinders with shadow lines; finding held mugs and phones; testing across darker skin tones and busy conditions; the rule that the app, not the user, handles busy backgrounds; comparing each panel with its camera picture; using the Lookbook mannequin's skin tones and undertones as a reference, and looking for photos that cover them; the hypothesis that too little darker-skin training data may explain some failures (not yet confirmed) | Turned these into working rules; recommended the models; changed the order for curled fingers to hand structure first, shadows second |
+| Software | Directed what to build | Wrote and changed the code |
+| Investigation | Tested on her own phone, spotted failures (including blobby drawings, missed fingers, lost drawings and lost finger cylinders) and set priorities | Ran the offline tests and diagnosed causes |
+| Resources and data curation | Her own photos, GIFs and exported comic books as test material; what the test pictures should include | Gathered stock photos and public dataset samples |
+| Formal analysis | | Counted and compared test results |
+| Validation | Decides what counts as fixed, against her experience teaching in urban Title I schools | Ran repeat tests |
+| Visualization | Set the drawing style, informed by her architecture training | Wrote the drawing code and test montages |
+| Writing, original draft | Set the plain-language aim and tone | Drafted this README |
+| Writing, review and editing | Reviews and corrects | Revises on request |
+| Project administration and supervision | Sets priorities and approves every change before it goes live | |
+| Funding acquisition | Not applicable | Not applicable |
 
-Nothing here was tested on a real device or with students yet. All code changes went live only after Monica approved them.
+The work has been tested by Monica on her own phone and in offline test browsers, not yet with students. All code changes went live only after Monica approved them.
 
 ---
 
