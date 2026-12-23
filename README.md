@@ -403,3 +403,13 @@ Updated results for the first pass's images: four photos 4 of 4; busy scenes (ma
 Nothing was named wrong. These are offline runs of the app's models, not the phone.
 
 **What failed.** Panels 1 to 21 of the comic book all showed the same blob, labelled "unnamed". Drawings were only held in memory, so a reload replaced them with a placeholder, and older versions labelled "not sure" frames "unnamed". **Fix.** Each panel now saves its drawing data, and old "unnamed" panels read "unsure". Drawings already lost cannot be recovered. Several drawings in panels 22 to 33 are still rough or broken; that is not fixed.
+
+### Round 13: lost finger cylinders
+
+**What failed.** Panels showed broken fragments with no finger cylinders. The clean cutout was often not ready when the panel was drawn (the app waited 4 seconds, only for the first panel of a pose, and dropped finished cutouts when the busy background shifted), so a rough color-only drawing was used. A DJ controller was sometimes treated as a held object, and a held mug could be cut out of its own drawing.
+
+**Fix.** Wait up to 12 seconds for every panel; never count the color-only drawing as finished while the cutout is available; keyboards, laptops and screens are not held objects; look again from further back for hands that fill the frame; when the subject is an object, cut out the object.
+
+**Checked** in a slow test browser on frames from the two GIFs, not on a phone. Four of four thumbs-up frames drew with finger cylinders in the final run; a mug came out mug-shaped in 4 of 5.
+
+**Still weak.** Mug handles are often lost and no cylinder rings are drawn on the mug. A repeat panel can reuse a drawing up to 30 seconds old.

@@ -65,6 +65,31 @@ const boxOf = (L) => {
 };
 const inBox = (p, b, pad) => p.x > b.x0 - pad && p.x < b.x1 + pad && p.y > b.y0 - pad && p.y < b.y1 + pad;
 
+const VIEWS = [1, 0.6, 0.45];
+
+/** Confident hands in the picture shrunk to k of its size, with joints mapped back to the full picture. */
+function detectHands(bitmap, k) {
+  let input = bitmap;
+  if (k !== 1) {
+    input = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const g = input.getContext('2d');
+    g.fillStyle = '#777';
+    g.fillRect(0, 0, bitmap.width, bitmap.height);
+    g.drawImage(bitmap, (bitmap.width * (1 - k)) / 2, (bitmap.height * (1 - k)) / 2, bitmap.width * k, bitmap.height * k);
+  }
+  const r = hands.detect(input);
+  if (!r || !r.landmarks) return [];
+  const back = (q) => ({ x: 0.5 + (q.x - 0.5) / k, y: 0.5 + (q.y - 0.5) / k });
+  // low-confidence detections are often a sleeve or a face, not a hand
+  return r.landmarks
+    .map((L, i) => ({ L: L.map(back), score: r.handedness?.[i]?.[0]?.score || 0 }))
+    .filter((h) => h.score >= 0.55)
+    .map((h) => {
+      const b = boxOf(h.L);
+      return { ...h, b, a: (b.x1 - b.x0) * (b.y1 - b.y0) };
+    });
+}
+
 /**
  * Prompt points for the hands in the frame: every clearly visible hand's joints are positives;
  * a ring around each hand, and the middle and top of any face, are negatives (so a hand held
@@ -72,15 +97,16 @@ const inBox = (p, b, pad) => p.x > b.x0 - pad && p.x < b.x1 + pad && p.y > b.y0 
  */
 function handPrompt(bitmap, wantObjects) {
   if (!hands) return null;
-  let r;
+  let all = [];
   try {
-    r = hands.detect(bitmap);
+    // the hand finder misses hands that fill the picture, so look again from further back
+    for (const k of VIEWS) {
+      all = detectHands(bitmap, k);
+      if (all.length) break;
+    }
   } catch (e) {
     return null;
   }
-  if (!r || !r.landmarks || !r.landmarks.length) return null;
-  // low-confidence detections are often a sleeve or a face, not a hand
-  const all = r.landmarks.map((L, i) => ({ L, b: boxOf(L), score: (r.handedness && r.handedness[i] && r.handedness[i][0] && r.handedness[i][0].score) || 0 })).filter((h) => h.score >= 0.55).map((h) => ({ ...h, a: (h.b.x1 - h.b.x0) * (h.b.y1 - h.b.y0) }));
   if (!all.length) return null;
   const biggest = Math.max(...all.map((h) => h.a));
   // keep the hands that are a fair size next to the biggest one; ignore tiny far-off ones
@@ -165,7 +191,7 @@ self.onmessage = async (ev) => {
     let guided = null;
     if (m.type === 'frame') {
       if (m.findObjects) await loadObjects();
-      guided = handPrompt(m.bitmap, !!m.findObjects);
+      guided = m.skipHands ? null : handPrompt(m.bitmap, !!m.findObjects);
       seg.setImage(m.bitmap);
       if (m.bitmap.close) m.bitmap.close();
     }

@@ -24,7 +24,7 @@ import { pickHeld, probePoints, shapeHeld } from './held.js';
 import { segmentEnabled, segmentStatus, segmentFrame, segmentMore, segmentProbe, handJoints, handObjects, preloadSegmenter } from './segment.js';
 import { owlEnabled, owlFind } from './owl.js';
 import { depthEnabled, depthRelief, depthScene, feedDepth } from './depth.js';
-import { grabHires } from '../lib/frameSource.js';
+import { grabHires, hasCrop, cropIsObject } from '../lib/frameSource.js';
 
 let W = 192;
 try {
@@ -601,6 +601,7 @@ let objSince = 0;
 let lastObj = 0;
 let prepBusy = false;
 let ready = null; // { res, t, sig }
+let epoch = 0; // goes up when the subject changes, so an older drawing is not reused
 const calls = [];
 const cache = new Map();
 
@@ -618,6 +619,12 @@ let scene = { unknown: false, reason: null };
 /** engine.js reports whether the current frame matches anything trained on. */
 export function markScene(info) {
   scene = info;
+}
+
+/** The classifier now sees something else: forget the drawing made for the last thing. */
+export function dropPrepared() {
+  epoch++;
+  ready = null;
 }
 
 /** True when a finished drawing is waiting for the next panel. */
@@ -684,7 +691,7 @@ function* enrichSteps(ctx, pic) {
   if (segmentEnabled() && pic && !res.soft) {
     // `run` is async (the cutout works in a background worker); the caller awaits it and
     // sends the result back in. A caller that cannot wait gets undefined and skips the cutout.
-    let soft = yield { stage: 'cutout', run: () => segmentFrame(pic, res.n) };
+    let soft = yield { stage: 'cutout', run: () => segmentFrame(pic, res.n, cropIsObject()) };
     let joints = soft ? handJoints(res.n) : null;
     const box = joints ? handBox(joints, res.n) : null;
     if (box && box.area < 0.1) {
@@ -705,6 +712,7 @@ function* enrichSteps(ctx, pic) {
     if (soft) {
       let held = null;
       let heldObj = null;
+      let whole = null; // hand and object together, in case the object cannot be fitted on its own
       if (joints && joints.length) {
         // is the hand touching an object the object finder named (a cup, a phone, a book)?
         let objs = handObjects(res.n);
@@ -739,6 +747,7 @@ function* enrichSteps(ctx, pic) {
             const om = new Float32Array(N * N);
             for (let i = 0; i < N * N; i++) om[i] = probe[i] > 0.5 ? 1 : 0;
             heldObj = { mask: om };
+            whole = soft.slice();
             // the hand's own mask must not contain the object
             for (let i = 0; i < N * N; i++) if (om[i]) soft[i] = 0;
           }
@@ -768,7 +777,9 @@ function* enrichSteps(ctx, pic) {
             /* keep the hand-only drawing */
           }
         }
-        res = again;
+        // the object was taken out of the hand's mask: if it could not be added back, keep it
+        const both = heldObj && !heldObj.done ? extractFromRGBA(res.data, res.n, whole) : null;
+        res = both?.seen ? both : again;
         ctx.res = res;
       }
       if (joints) {
@@ -804,6 +815,7 @@ const pause = () => new Promise((r) => setTimeout(r, 40));
 
 async function runPrep(base) {
   prepBusy = true;
+  const started = epoch;
   const sig = sigOf(base);
   const ctx = { res: base };
   try {
@@ -829,7 +841,9 @@ async function runPrep(base) {
       }
       step = gen.next(out);
     }
-    if (ctx.res && ctx.res.vol !== undefined) {
+    // a rough colour-only drawing does not count as finished while the cutout can still be had
+    const detailed = !!ctx.res?.soft || !segmentEnabled() || segmentStatus() === 'failed';
+    if (started === epoch && detailed && ctx.res && ctx.res.vol !== undefined) {
       ready = { res: ctx.res, t: Date.now(), sig };
       setStage('ready', ready.t);
     } else setStage('idle');
@@ -929,7 +943,8 @@ export function observe(src) {
       if (!objSince) objSince = now;
       lastObj = now;
       const sg = sigOf(latest);
-      if (ready && sg && ready.sig) {
+      // with a found hand or object, a shifting background must not throw the finished drawing away
+      if (!hasCrop() && ready && sg && ready.sig) {
         const moved = Math.hypot(sg.cx - ready.sig.cx, sg.cy - ready.sig.cy);
         if (moved > 0.15 || Math.abs(sg.a - ready.sig.a) > 0.35 * ready.sig.a) ready = null;
       }
@@ -953,7 +968,8 @@ export function resolveForms(input) {
   const live = input.t && Date.now() - input.t < 1500;
   if (live) {
     let src = latest;
-    if (ready && Date.now() - ready.t < 8000) src = ready.res;
+    // a detailed drawing from a little while ago beats a fresh rough one
+    if (ready && Date.now() - ready.t < 30000) src = ready.res;
     else if (latest && latest.seen && !latest.vol) {
       const ctx = { res: latest };
       // eslint-disable-next-line no-empty, no-unused-vars

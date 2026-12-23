@@ -181,12 +181,13 @@ function ask(msg, transfer, n) {
  * Pin the canvas/image and resolve to an n x n confidence mask for the object at the
  * centre, or null when the segmenter is off, not ready or fails. Runs in a worker.
  */
-export async function segmentFrame(src, n) {
+// skipHands: cut out what is in the middle (a held mug) instead of following the finger joints
+export async function segmentFrame(src, n, skipHands = false) {
   if (!enabled || status !== 'ready' || !worker || !src) return null;
   try {
     const bitmap = await createImageBitmap(src);
     pinned = false;
-    const out = await ask({ type: 'frame', findObjects, bitmap, positives: [], negatives: [] }, [bitmap], n);
+    const out = await ask({ type: 'frame', skipHands, findObjects, bitmap, positives: [], negatives: [] }, [bitmap], n);
     pinned = !!out;
     return out;
   } catch (e) {

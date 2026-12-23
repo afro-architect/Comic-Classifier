@@ -12,7 +12,8 @@ import TrainChart from './components/TrainChart.jsx';
 import { buildPanel, buildIdlePanel } from './artist/panel.js';
 import { CAPTION_LINE_COUNT } from './artist/captions.js';
 import * as engine from './ml/engine.js';
-import { prepReady, setRecording, sceneState } from './ml/forms.js';
+import { prepReady, setRecording, sceneState, dropPrepared } from './ml/forms.js';
+import { segmentEnabled, segmentStatus } from './ml/segment.js';
 import { preloadLocator, locate, locateWhileRecording } from './ml/locate.js';
 import { setCrop } from './lib/frameSource.js';
 import { testLogOn, logResult } from './lib/testlog.js';
@@ -152,6 +153,12 @@ export default function App() {
   const stillImgRef = useRef(null);
   const sampling = useRef(false);
   const lastMiss = useRef(0);
+  const lastSeen = useRef(null);
+  const due = useRef(null); // { id, since }: when the next panel could first have been drawn
+  const dueSince = (id, now) => {
+    if (due.current?.id !== id) due.current = { id, since: now };
+    return due.current.since;
+  };
   const reinkImages = useRef({});
   const loop = useRef({});
   const stable = useRef({ label: null, since: 0 });
@@ -502,7 +509,7 @@ export default function App() {
         try {
           const look = await lookAt(src, L.source === 'camera' && L.settings.mirrored);
           if (!look) return;
-          setCrop(look.box);
+          setCrop(look.box, look.by);
           const emb = engine.embed(look.full, look.crop, look.by);
           let confidences = null;
           if (L.settings.advanced && engine.hasDense()) {
@@ -522,13 +529,21 @@ export default function App() {
           if (!top) return;
           if (stable.current.label !== top.id) stable.current = { label: top.id, since: now };
           const heldFor = now - stable.current.since;
+          if (top.score >= L.settings.threshold && top.id !== engine.UNKNOWN_ID && lastSeen.current !== top.id) {
+            if (lastSeen.current) dropPrepared();
+            lastSeen.current = top.id;
+          }
+          // the detailed cutout gives the finger lines and cylinders, so give it time on slower devices
+          const patience = segmentEnabled() && segmentStatus() !== 'failed' ? 12000 : 4000;
           if (
             top.score >= L.settings.threshold &&
             heldFor >= L.settings.debounce &&
-            // wait (up to 4 s) for the background drawing so the panel gets the full-quality version
-            (prepReady() || heldFor >= 4000) &&
-            (lastAppended.current !== top.id || now - lastAppendedAt.current >= REPEAT_MS)
+            // wait for the background drawing so the panel gets the full-quality version
+            (lastAppended.current !== top.id || now - lastAppendedAt.current >= REPEAT_MS) &&
+            // every panel, repeats included, gets the full wait for its drawing
+            (prepReady() || now - dueSince(top.id, now) >= patience)
           ) {
+            due.current = null;
             lastAppended.current = top.id;
             lastAppendedAt.current = now;
             const unsure = top.id === engine.UNKNOWN_ID;

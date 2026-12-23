@@ -6,8 +6,9 @@ const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const mean = (arr) => [arr.reduce((t, q) => t + q[0], 0) / arr.length, arr.reduce((t, q) => t + q[1], 0) / arr.length];
 
 const ROUND = new Set(['cup', 'bottle', 'vase', 'wine glass', 'bowl']);
-const SKIP = new Set(['wheelchair']); // too big to be held: named, not drawn as a held object
-const FLAT = new Set(['cell phone', 'book', 'remote', 'laptop', 'keyboard', 'tv', 'mouse', 'scissors', 'toothbrush', 'knife', 'fork', 'spoon']);
+// too big to be held up to the camera: in a busy room these sit behind the hand
+const SKIP = new Set(['wheelchair', 'laptop', 'keyboard', 'tv']);
+const FLAT = new Set(['cell phone', 'book', 'remote', 'mouse', 'scissors', 'toothbrush', 'knife', 'fork', 'spoon']);
 
 /** The detected object that the hand is touching, or null. Joints and boxes are in grid units. */
 export function pickHeld(H, n, objs) {

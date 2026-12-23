@@ -10,10 +10,22 @@
 let getter = null;
 let hi = null;
 let crop = null; // [x0, y0, x1, y1] of the square frame that holds the hand or object
+let kind = null; // 'hand' | 'object'
 
 /** Point the drawing at the same part of the frame the classifier read (null = whole square). */
-export function setCrop(box) {
+export function setCrop(box, by = null) {
   crop = box;
+  kind = by;
+}
+
+/** True when the drawing is following a found hand or object. */
+export function hasCrop() {
+  return !!crop;
+}
+
+/** True when the finder chose an object (held or not) rather than a bare hand. */
+export function cropIsObject() {
+  return !!crop && kind === 'object';
 }
 
 /** fn() -> { el: HTMLVideoElement | HTMLImageElement, mirrored: boolean } */
