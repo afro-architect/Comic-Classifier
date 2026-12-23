@@ -3,6 +3,7 @@ import { HandButton, HandInput, HandSlider, HandToggle, InkFrame, useSize, InkX 
 import { constructionOn, setConstructionOn, detailPx, setDetailPx } from '../ml/forms.js';
 import { unknownEnabled, setUnknownEnabled } from '../ml/unknown.js';
 import { segmentEnabled, setSegmentEnabled, segmentStatus, objectsEnabled, setObjectsEnabled } from '../ml/segment.js';
+import { testLogOn, setTestLog, saveTestReport, clearTestLog } from '../lib/testlog.js';
 import { owlEnabled, setOwlEnabled, owlStatus } from '../ml/owl.js';
 import { depthEnabled, setDepthEnabled, depthStatus } from '../ml/depth.js';
 
@@ -19,6 +20,8 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
   const [objs, setObjs] = useState(() => objectsEnabled());
   const [owl, setOwl] = useState(() => owlEnabled());
   const [depth, setDepth] = useState(() => depthEnabled());
+  const [logging, setLogging] = useState(() => testLogOn());
+  const [logNote, setLogNote] = useState('');
 
   useEffect(() => {
     if (!open) return undefined;
@@ -109,6 +112,41 @@ export default function SettingsDrawer({ open, onClose, settings, setSettings, o
               <p className="font-letter text-[14px] leading-snug text-ink45">
                 A panel is inked when the top class changes, beats the threshold, and stays put for the whole window.
               </p>
+            </section>
+
+            <section className="space-y-3">
+              <h3 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-ink70">Test log</h3>
+              <HandToggle
+                seed="testlog"
+                checked={logging}
+                onChange={(v) => {
+                  setLogging(v);
+                  setTestLog(v);
+                }}
+                label="Keep a test log"
+                hint="Saves the camera picture, the part that was read and the panel for each result, including misses. It stays on this device until you save and share the report. Pictures may show faces."
+              />
+              <div className="flex flex-wrap gap-2">
+                <HandButton
+                  size="sm"
+                  onClick={async () => {
+                    const n = await saveTestReport();
+                    setLogNote(n ? `Report saved with ${n} results.` : 'Nothing logged yet.');
+                  }}
+                >
+                  Save report
+                </HandButton>
+                <HandButton
+                  size="sm"
+                  onClick={async () => {
+                    await clearTestLog();
+                    setLogNote('Log cleared.');
+                  }}
+                >
+                  Clear log
+                </HandButton>
+              </div>
+              {logNote && <p className="font-letter text-[14px] text-ink70">{logNote}</p>}
             </section>
 
             <section className="space-y-3">

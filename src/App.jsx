@@ -12,7 +12,10 @@ import TrainChart from './components/TrainChart.jsx';
 import { buildPanel, buildIdlePanel } from './artist/panel.js';
 import { CAPTION_LINE_COUNT } from './artist/captions.js';
 import * as engine from './ml/engine.js';
-import { prepReady } from './ml/forms.js';
+import { prepReady, setRecording, sceneState } from './ml/forms.js';
+import { preloadLocator, locate, locateWhileRecording } from './ml/locate.js';
+import { setCrop } from './lib/frameSource.js';
+import { testLogOn, logResult } from './lib/testlog.js';
 import { panelToDataURL } from './lib/raster.js';
 import { exportStripPNG, exportComicPDF } from './lib/exporters.js';
 import { idbGet, idbSet, lsGet, lsSet, serialiseClasses, deserialiseClasses } from './lib/storage.js';
@@ -66,6 +69,48 @@ function drawToCapture(canvas, source, mirrored) {
   return true;
 }
 
+/** Version of how samples are read: 2 = cropped to the hand or object. */
+const SESSION_V = 2;
+const LOOK = 640;
+
+function squareCanvas(size) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  return c;
+}
+
+/** Read one frame: the whole square (for the drawing) and the crop around the subject (for the classifier). */
+async function lookAt(source, mirrored, finder = locate) {
+  const full = squareCanvas(CAPTURE);
+  if (!drawToCapture(full, source, mirrored)) return null;
+  // the same square at higher resolution, so small hands can be found
+  const wide = squareCanvas(LOOK);
+  const sw = source.videoWidth || source.naturalWidth || source.width;
+  const sh = source.videoHeight || source.naturalHeight || source.height;
+  const side = Math.min(sw, sh);
+  const ctx = wide.getContext('2d');
+  if (mirrored) {
+    ctx.translate(LOOK, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, (sw - side) / 2, (sh - side) / 2, side, side, 0, 0, LOOK, LOOK);
+  const found = await finder(wide);
+  let crop = full;
+  if (found) {
+    const [x0, y0, x1, y1] = found.box;
+    crop = squareCanvas(CAPTURE);
+    crop.getContext('2d').drawImage(wide, x0 * LOOK, y0 * LOOK, (x1 - x0) * LOOK, (y1 - y0) * LOOK, 0, 0, CAPTURE, CAPTURE);
+  }
+  return { full, crop, wide, box: found?.box || null, by: found?.by || null };
+}
+
+function record(look, item) {
+  const frame = squareCanvas(360);
+  frame.getContext('2d').drawImage(look.wide, 0, 0, 360, 360);
+  logResult({ ...item, t: Date.now(), box: look.box, by: look.by, frame: frame.toDataURL('image/jpeg', 0.75), crop: look.crop.toDataURL('image/jpeg', 0.8) });
+}
+
 function makeThumb(captureCanvas) {
   const c = document.createElement('canvas');
   c.width = 56;
@@ -105,7 +150,8 @@ export default function App() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const stillImgRef = useRef(null);
-  const captureRef = useRef(null);
+  const sampling = useRef(false);
+  const lastMiss = useRef(0);
   const reinkImages = useRef({});
   const loop = useRef({});
   const stable = useRef({ label: null, since: 0 });
@@ -113,13 +159,6 @@ export default function App() {
   const lastAppendedAt = useRef(0);
   const panelCounter = useRef(0);
   const historyRef = useRef([]);
-
-  if (!captureRef.current && typeof document !== 'undefined') {
-    const c = document.createElement('canvas');
-    c.width = CAPTURE;
-    c.height = CAPTURE;
-    captureRef.current = c;
-  }
 
   const flash = useCallback((msg) => {
     setToast(msg);
@@ -131,7 +170,13 @@ export default function App() {
     let alive = true;
     engine
       .loadBackbone((n) => alive && setLoadNote(n))
-      .then(() => alive && setModelState('ready'))
+      .then(async () => {
+        if (alive) setLoadNote('learning to spot hands and objects');
+        const found = await preloadLocator();
+        if (!alive) return;
+        setModelState('ready');
+        if (!found) flash('could not load the hand and object finder, so the whole frame is being read. Reload to try again');
+      })
       .catch((e) => {
         console.error(e);
         if (alive) {
@@ -149,7 +194,13 @@ export default function App() {
     (async () => {
       const saved = await idbGet('session');
       if (saved?.classes?.length) {
-        const cls = deserialiseClasses(saved.classes);
+        let cls = deserialiseClasses(saved.classes);
+        // older samples were read from the whole frame and do not compare with cropped ones
+        if (cls && saved.v !== SESSION_V && cls.some((c) => c.samples.length)) {
+          await idbSet('session-whole-frame', saved);
+          cls = cls.map((c) => ({ ...c, samples: [] }));
+          flash('the app now reads just your hand or object. Please record your samples again');
+        }
         if (cls) {
           setClasses(cls);
           setRestored(true);
@@ -170,7 +221,7 @@ export default function App() {
   // persist (debounced)
   useEffect(() => {
     const t = setTimeout(() => {
-      idbSet('session', { classes: serialiseClasses(classes), entries, ts: Date.now() });
+      idbSet('session', { v: SESSION_V, classes: serialiseClasses(classes), entries, ts: Date.now() });
     }, 900);
     return () => clearTimeout(t);
   }, [classes, entries]);
@@ -187,6 +238,9 @@ export default function App() {
           next[e.panelIndex] = panelToDataURL(
             buildPanel({
               label: e.label,
+              unsure: e.unsure,
+              reason: e.reason,
+              subject: e.subject,
               confidence: e.confidence,
               allScores: e.allScores,
               panelIndex: e.panelIndex,
@@ -268,22 +322,29 @@ export default function App() {
 
   /* ------------------------------------------------ samples */
   const addSampleFromCapture = useCallback((classId) => {
-    const cvs = captureRef.current;
     const src = activeSource();
     if (!src || !engine.isReady()) return false;
-    if (!drawToCapture(cvs, src, source === 'camera' && settings.mirrored)) return false;
-    const emb = engine.embed(cvs);
-    const thumb = makeThumb(cvs);
-    setClasses((cs) =>
-      cs.map((c) => (c.id === classId && c.samples.length < MAX_SAMPLES ? { ...c, samples: [...c.samples, { id: nextId(), thumb, emb }] } : c))
-    );
+    if (sampling.current) return true; // still reading the previous one
+    sampling.current = true;
+    lookAt(src, source === 'camera' && settings.mirrored, locateWhileRecording)
+      .then((look) => {
+        if (!look) return;
+        const emb = engine.embed(look.full, look.crop, look.by);
+        const sample = { id: nextId(), thumb: makeThumb(look.crop), emb };
+        setClasses((cs) =>
+          cs.map((c) => (c.id === classId && c.samples.length < MAX_SAMPLES ? { ...c, samples: [...c.samples, sample] } : c))
+        );
+      })
+      .catch((e) => console.warn('sample failed', e))
+      .finally(() => {
+        sampling.current = false;
+      });
     return true;
   }, [activeSource, source, settings.mirrored]);
 
   const addFiles = useCallback(
     async (classId, files) => {
       if (!engine.isReady()) return flash('the artist is still sharpening his pens…');
-      const cvs = captureRef.current;
       const added = [];
       for (const f of files.slice(0, 60)) {
         try {
@@ -291,8 +352,9 @@ export default function App() {
           // eslint-disable-next-line no-await-in-loop
           const img = await loadImage(url).catch(() => null);
           if (!img) continue;
-          drawToCapture(cvs, img, false);
-          added.push({ id: nextId(), thumb: makeThumb(cvs), emb: engine.embed(cvs) });
+          // eslint-disable-next-line no-await-in-loop
+          const look = await lookAt(img, false);
+          if (look) added.push({ id: nextId(), thumb: makeThumb(look.crop), emb: engine.embed(look.full, look.crop, look.by) });
           URL.revokeObjectURL(url);
         } catch (e) {
           console.warn(e);
@@ -352,7 +414,7 @@ export default function App() {
 
   /* ------------------------------------------------ panel creation */
   const appendPanel = useCallback(
-    (label, confidence, allScores) => {
+    (label, confidence, allScores, seen = {}) => {
       const panelIndex = panelCounter.current++;
       historyRef.current = [...historyRef.current, label].slice(-40);
       const entry = {
@@ -363,9 +425,21 @@ export default function App() {
         history: [...historyRef.current],
         threshold: loop.current.settings.threshold,
         t: Date.now(),
+        unsure: !!seen.unsure,
+        reason: seen.reason || null,
+        subject: seen.look?.by || null,
       };
       const built = buildPanel(entry);
       setPanel(built);
+      if (seen.look && testLogOn()) {
+        let drawing = null;
+        try {
+          drawing = panelToDataURL(built, 360);
+        } catch (e) {
+          console.warn('log drawing failed', e);
+        }
+        record(seen.look, { drawn: true, label, confidence, scores: allScores, reason: entry.reason, panel: drawing });
+      }
       if (loop.current.settings.autoStrip) setEntries((es) => [...es, entry].slice(-40));
 
       const { apiKey, llmCaptions, baseUrl } = loop.current.settings;
@@ -409,6 +483,7 @@ export default function App() {
         fpsMark = now;
       }
       const L = loop.current;
+      setRecording(!!L.recordingId);
 
       if (L.recordingId && now - lastRecord >= RECORD_INTERVAL) {
         lastRecord = now;
@@ -422,9 +497,10 @@ export default function App() {
         busy = true;
         const t0 = performance.now();
         try {
-          const cvs = captureRef.current;
-          if (!drawToCapture(cvs, src, L.source === 'camera' && L.settings.mirrored)) return;
-          const emb = engine.embed(cvs);
+          const look = await lookAt(src, L.source === 'camera' && L.settings.mirrored);
+          if (!look) return;
+          setCrop(look.box);
+          const emb = engine.embed(look.full, look.crop, look.by);
           let confidences = null;
           if (L.settings.advanced && engine.hasDense()) {
             confidences = engine.densePredict(emb)?.confidences || null;
@@ -437,7 +513,7 @@ export default function App() {
           setScores(confidences);
 
           const ranked = Object.entries(confidences)
-            .map(([id, score]) => ({ id, score, label: L.classes.find((c) => c.id === id)?.name || 'unnamed' }))
+            .map(([id, score]) => ({ id, score, label: id === engine.UNKNOWN_ID ? 'unsure' : L.classes.find((c) => c.id === id)?.name || 'unnamed' }))
             .sort((a, b) => b.score - a.score);
           const top = ranked[0];
           if (!top) return;
@@ -452,7 +528,11 @@ export default function App() {
           ) {
             lastAppended.current = top.id;
             lastAppendedAt.current = now;
-            L.appendPanel(top.label || 'unnamed', top.score, ranked.map(({ label, score }) => ({ label, score })));
+            const unsure = top.id === engine.UNKNOWN_ID;
+            L.appendPanel(top.label || 'unnamed', top.score, ranked.map(({ label, score }) => ({ label, score })), { look, unsure, reason: unsure ? sceneState().reason : null });
+          } else if (testLogOn() && top.score < L.settings.threshold && heldFor >= 2000 && now - lastMiss.current >= 5000) {
+            lastMiss.current = now;
+            record(look, { drawn: false, label: top.label, confidence: top.score, scores: ranked.map(({ label, score }) => ({ label, score })), reason: null });
           }
         } catch (e) {
           console.warn('predict failed', e);

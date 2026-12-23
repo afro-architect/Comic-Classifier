@@ -351,3 +351,25 @@ Built with [React](https://react.dev), [Vite](https://vite.dev), [TensorFlow.js]
 Conceptually indebted to [Teachable Machine](https://teachablemachine.withgoogle.com/) and [Machine Learning for Kids](https://machinelearningforkids.co.uk/) — both excellent at making classifiers tangible. This project's wager is that replacing the confidence bar with a drawing makes the model's uncertainty *legible* to a wider audience.
 
 MIT licensed.
+
+## Round 11: busy rooms (22 December 2026)
+
+**What failed.** In a test with four thumbs-up photos, the comic book's 21 panels came out as "unnamed · 97%" (panels 1 to 5) or "unsure" (6 to 21). None was named. The app compared the whole camera square, so the room counted as much as the hand. Separately, an unsure result was labelled "unnamed" once its mark was lost.
+
+**Decision.** People should not have to tidy their background. The app does that work.
+
+**Fix.** A hand finder and an object finder locate what is being shown, and the app crops to it (plus anything the hand is holding) before reading it and before drawing it. A much bigger, central object wins over a small hand off to the side. If nothing is found, it looks again at the middle of the frame, then reads the whole frame. Samples recorded before this change are set aside and need recording again.
+
+**Test images.** Training: 16 thumbs-up photos from HaGRID (`ntsrigaud/hagrid-subset`, `train/like`) and 20 cups from Caltech-101. Testing: 18 other HaGRID thumbs-up photos, 37 other cups, the four photos above, and 37 made-up busy scenes (a cup photo pasted into a HaGRID room that also has a person giving a thumbs-up).
+
+| Named correctly | Whole frame | Cropped |
+| --- | --- | --- |
+| Four darker-skin thumbs-up photos | 0 of 4 | 4 of 4 |
+| Cup in a busy scene (made up) | 0 of 37 (30 named wrong) | 27 of 37 (3 named wrong) |
+| Thumbs-up in real rooms | 18 of 18 | 17 of 18 |
+| Cup photographed alone | 35 of 37 | 32 of 37 (2 named wrong) |
+
+**Still weak.** Plain cup photos got slightly worse. The priority between a hand and an object was chosen after seeing the busy-scene results, so expect real life to score lower. Not yet tested: a real mug held in a real hand, a range of darker skin tones beyond one person, and speed on a phone.
+
+**Test log.** Settings now has an opt-in log that saves the camera picture, the crop, the scores and the panel for each result and miss, on the device, and exports them as one web page.
+

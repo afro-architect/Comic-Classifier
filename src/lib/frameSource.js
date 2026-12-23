@@ -9,6 +9,12 @@
 
 let getter = null;
 let hi = null;
+let crop = null; // [x0, y0, x1, y1] of the square frame that holds the hand or object
+
+/** Point the drawing at the same part of the frame the classifier read (null = whole square). */
+export function setCrop(box) {
+  crop = box;
+}
 
 /** fn() -> { el: HTMLVideoElement | HTMLImageElement, mirrored: boolean } */
 export function setFrameSource(fn) {
@@ -32,14 +38,22 @@ export function grabHires(size = 448) {
     }
     const ctx = hi.getContext('2d');
     const side = Math.min(sw, sh);
-    const sx = (sw - side) / 2;
-    const sy = (sh - side) / 2;
+    let sx = (sw - side) / 2;
+    let sy = (sh - side) / 2;
+    let span = side;
+    if (crop) {
+      // the box is in on-screen coordinates, so flip it back for a mirrored camera
+      const x0 = s.mirrored ? 1 - crop[2] : crop[0];
+      sx += x0 * side;
+      sy += crop[1] * side;
+      span = (crop[2] - crop[0]) * side;
+    }
     ctx.save();
     if (s.mirrored) {
       ctx.translate(size, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(el, sx, sy, side, side, 0, 0, size, size);
+    ctx.drawImage(el, sx, sy, span, span, 0, 0, size, size);
     ctx.restore();
     return hi;
   } catch (e) {

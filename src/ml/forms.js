@@ -862,6 +862,12 @@ function maybePrep(now, recording) {
   runPrep(sc);
 }
 
+let held = false;
+/** The record button is held: skip the heavy background drawing. */
+export function setRecording(v) {
+  held = !!v;
+}
+
 /** Called with the 224px capture canvas on every embed. */
 export function observe(src) {
   if (!hasDom) return;
@@ -870,7 +876,7 @@ export function observe(src) {
   calls.push(now);
   while (calls.length && now - calls[0] > 1000) calls.shift();
   // seven or more captures a second means samples are being recorded
-  const recording = calls.length >= 7;
+  const recording = held || calls.length >= 7;
   try {
     preloadSegmenter();
     lastSrc = src;

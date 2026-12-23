@@ -170,10 +170,11 @@ export function buildPanel(input) {
 
   /* ---------- what the camera saw ---------- */
   const sheet = resolveForms(input);
-  const reason = sheet.unknown ? sheet.reason : null;
+  const reason = sheet.unknown ? sheet.reason : input.reason || null;
   const crowded = reason === 'crowded';
-  const blank = sheet.source === 'none' && !crowded;
-  const unsure = !!sheet.unknown;
+  // a found hand or object is never an "empty" frame, however busy the room behind it
+  const blank = sheet.source === 'none' && !crowded && !input.subject;
+  const unsure = !!sheet.unknown || !!input.unsure;
   const seen = !crowded && sheet.source === 'live' && sheet.vol ? sheet.vol : null;
   const view = viewBox(sheet, subject);
   if (!crowded) prims.push(...drawConstruction(sheet, makeRng(hashString('construct' + seedKey)), view));

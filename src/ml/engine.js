@@ -41,12 +41,15 @@ function flagUnknown(emb, confidences) {
   }
   const scene = sceneState();
   let reason = null;
-  if (scene.crowded) reason = 'crowded';
-  else if (!scene.object) reason = 'empty';
+  // when a hand or object was found and cropped to, the whole-frame checks
+  // (busy room, nothing distinct, outline) no longer describe what was read
+  const found = !!emb.subject;
+  if (!found && scene.crowded) reason = 'crowded';
+  else if (!found && !scene.object) reason = 'empty';
   else if (bank) {
     const sim = nearestSim(bank, emb.subarray(0, featDim));
     if (bank.floor !== null && sim !== null && sim < bank.floor) reason = 'unmatched';
-    else if (bank.shape) {
+    else if (!found && bank.shape) {
       let topId = null;
       for (const id of Object.keys(confidences)) if (topId === null || confidences[id] > confidences[topId]) topId = id;
       const d = topId === null ? null : shapeDistance(bank, emb, featDim, topId);
@@ -89,13 +92,14 @@ export function isReady() {
  * Embed anything drawable (canvas / video / image) into a Float32Array:
  * [MobileNet features | silhouette descriptor (SHAPE_DIMS) ].
  */
-export function embed(source) {
+export function embed(source, crop = null, subject = null) {
   if (!backbone) throw new Error('backbone not loaded');
   // the capture canvas doubles as the frame for live form extraction
   const isCanvas = !!source && source.nodeName === 'CANVAS';
-  if (isCanvas) observe(source);
+  // the drawing studies the same crop the classifier reads, not the room around it
+  if (isCanvas) observe(crop || source);
   const feat = tf.tidy(() => {
-    const t = backbone.infer(source, true);
+    const t = backbone.infer(crop || source, true);
     const data = t.dataSync();
     return Float32Array.from(data);
   });
@@ -103,6 +107,7 @@ export function embed(source) {
   const out = new Float32Array(feat.length + SHAPE_DIMS);
   out.set(feat);
   if (isCanvas) out.set(currentShape(), feat.length);
+  out.subject = subject; // 'hand' | 'object' | null
   return out;
 }
 
